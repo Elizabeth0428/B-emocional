@@ -2,7 +2,21 @@
 // server.js
 // ==================================================
 
+// ==================================================
+// server.js
+// ==================================================
+
 import "dotenv/config";
+
+console.log("=== SMTP PRODUCCION ===");
+console.log({
+  SMTP_HOST: Boolean(process.env.SMTP_HOST),
+  SMTP_PORT: Boolean(process.env.SMTP_PORT),
+  SMTP_USER: Boolean(process.env.SMTP_USER),
+  SMTP_PASS: Boolean(process.env.SMTP_PASS),
+  SMTP_FROM_EMAIL: Boolean(process.env.SMTP_FROM_EMAIL),
+  FRONTEND_URL: process.env.FRONTEND_URL || "NO DEFINIDO",
+});
 
 import express from "express";
 import cors from "cors";
@@ -16,7 +30,6 @@ import path from "path";
 import fsExtra from "fs-extra";
 import { ExpressPeerServer } from "peer";
 import { fileURLToPath } from "url";
-
 
 // ==================================================
 // ROUTES
