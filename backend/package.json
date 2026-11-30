@@ -32,7 +32,7 @@
     "jsonwebtoken": "^9.0.2",
     "mime-types": "^3.0.1",
     "multer": "^2.5.0",
-    "mysql2": "^3.15.0",
+    "mysql2": "^3.26.0",
     "nodemailer": "^10.6.0",
     "openai": "^5.20.0",
     "pdfkit": "^0.19.1",
@@ -42,7 +42,7 @@
     "nodemon": "^3.1.0"
   },
   "overrides": {
-    "websocket-driver": "^0.8.1",
+    "websocket-driver": "^0.8.2",
     "proxy-addr": "^2.0.8",
     "protobufjs": "^7.5.5",
     "fast-xml-parser": "^5.12.0",
