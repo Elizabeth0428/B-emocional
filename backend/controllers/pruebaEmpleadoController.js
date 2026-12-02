@@ -244,7 +244,10 @@ const validarAccesoEmpleado = async (
       contexto.idUsuario,
       contexto.idUsuario
     );
-  } else if (esUsuarioRH || esIndependienteRH) {
+  } else if (
+    esUsuarioRH ||
+    esIndependienteRH
+  ) {
     query += `
       AND
       (
@@ -1074,7 +1077,9 @@ export const obtenerPruebaPublicaEmpleado =
           `
             SELECT
               id_pregunta_rh,
+              codigo,
               texto_pregunta,
+              dimension,
               tipo_respuesta,
               orden
             FROM preguntas_prueba_rh
@@ -1398,6 +1403,7 @@ export const guardarRespuestasPruebaEmpleado =
             `
               SELECT
                 id_pregunta_rh,
+                codigo,
                 tipo_respuesta
               FROM preguntas_prueba_rh
               WHERE
@@ -1428,6 +1434,26 @@ export const guardarRespuestasPruebaEmpleado =
 
         const pregunta =
           preguntas[0];
+
+        const detalleComo =
+          item?.detalle_como !==
+            undefined &&
+          item?.detalle_como !==
+            null
+            ? String(
+                item.detalle_como
+              ).trim()
+            : null;
+
+        const detalleCuando =
+          item?.detalle_cuando !==
+            undefined &&
+          item?.detalle_cuando !==
+            null
+            ? String(
+                item.detalle_cuando
+              ).trim()
+            : null;
 
         let respuestaTexto =
           item?.respuesta !==
@@ -1537,10 +1563,14 @@ export const guardarRespuestasPruebaEmpleado =
               id_prueba_rh,
               id_pregunta_rh,
               respuesta,
-              valor_respuesta
+              valor_respuesta,
+              detalle_como,
+              detalle_cuando
             )
             VALUES
             (
+              ?,
+              ?,
               ?,
               ?,
               ?,
@@ -1561,7 +1591,17 @@ export const guardarRespuestasPruebaEmpleado =
 
             idPregunta,
             respuestaTexto,
-            valorRespuesta
+            valorRespuesta,
+
+            pregunta.codigo ===
+              "asq_04"
+              ? detalleComo
+              : null,
+
+            pregunta.codigo ===
+              "asq_04"
+              ? detalleCuando
+              : null
           ]
         );
       }
@@ -1622,6 +1662,348 @@ export const guardarRespuestasPruebaEmpleado =
       }
     }
   };
+
+// ==================================================
+// AUXILIAR: IDENTIFICAR ASQ-NIMH
+// ==================================================
+
+const esASQ =
+  habilitacion => {
+    const nombre =
+      String(
+        habilitacion
+          ?.prueba_nombre ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+    const version =
+      String(
+        habilitacion
+          ?.version ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+    return (
+      Number(
+        habilitacion
+          ?.id_prueba_rh
+      ) === 8 ||
+      nombre.includes(
+        "asq"
+      ) ||
+      version ===
+        "asq-nimh"
+    );
+  };
+  // ==================================================
+// AUXILIAR: CALCULAR ASQ-NIMH
+//
+// REGLA:
+// - Preguntas 1 a 4: obligatorias.
+// - Si todas son NO: tamizaje negativo y NO se exige P5.
+// - Si alguna 1 a 4 es SÍ: P5 es obligatoria.
+// - P5 = SÍ: positivo agudo.
+// - P5 = NO: positivo no agudo.
+// - Si P4 = SÍ: se requieren "cómo" y "cuándo".
+//
+// ASQ NO SE INTERPRETA COMO UNA SUMA TRADICIONAL.
+// ==================================================
+
+const calcularASQEmpleado =
+  async (
+    idHabilitacion,
+    connection
+  ) => {
+    const [filas] =
+      await connection.query(
+        `
+          SELECT
+            p.id_pregunta_rh,
+            p.codigo,
+            p.orden,
+            r.respuesta,
+            r.valor_respuesta,
+            r.detalle_como,
+            r.detalle_cuando
+
+          FROM respuestas_prueba_empleado r
+
+          INNER JOIN preguntas_prueba_rh p
+            ON p.id_pregunta_rh =
+               r.id_pregunta_rh
+
+          WHERE
+            r.id_habilitacion = ?
+            AND p.activo = 1
+
+          ORDER BY
+            p.orden ASC,
+            p.id_pregunta_rh ASC
+        `,
+        [
+          idHabilitacion
+        ]
+      );
+
+    const mapa =
+      {};
+
+    for (
+      const fila
+      of filas
+    ) {
+      const codigo =
+        String(
+          fila.codigo ||
+          ""
+        ).trim();
+
+      if (codigo) {
+        mapa[codigo] =
+          fila;
+      }
+    }
+
+    const codigosIniciales = [
+      "asq_01",
+      "asq_02",
+      "asq_03",
+      "asq_04"
+    ];
+
+    for (
+      const codigo
+      of codigosIniciales
+    ) {
+      if (
+        !mapa[codigo]
+      ) {
+        throw new Error(
+          "Debes responder las primeras cuatro preguntas del ASQ."
+        );
+      }
+    }
+
+    const positivasIniciales =
+      codigosIniciales.filter(
+        codigo =>
+          Number(
+            mapa[codigo]
+              ?.valor_respuesta
+          ) === 1
+      );
+
+    const hayPositiva =
+      positivasIniciales.length >
+      0;
+
+    const intentoPrevio =
+      Number(
+        mapa.asq_04
+          ?.valor_respuesta
+      ) === 1;
+
+    if (
+      intentoPrevio
+    ) {
+      const como =
+        String(
+          mapa.asq_04
+            ?.detalle_como ||
+          ""
+        ).trim();
+
+      const cuando =
+        String(
+          mapa.asq_04
+            ?.detalle_cuando ||
+          ""
+        ).trim();
+
+      if (
+        !como ||
+        !cuando
+      ) {
+        throw new Error(
+          "Cuando respondes Sí a la pregunta 4 del ASQ, debes indicar cómo y cuándo ocurrió."
+        );
+      }
+    }
+
+    // ================================================
+    // TODAS 1-4 = NO
+    // ================================================
+
+    if (
+      !hayPositiva
+    ) {
+      return {
+        puntajeTotal:
+          0,
+
+        resultadoTexto:
+          "ASQ: tamizaje negativo.",
+
+        interpretacion:
+          "No se registraron respuestas afirmativas en las preguntas 1 a 4. Conforme al flujo del ASQ, no se requiere la pregunta 5.",
+
+        interpretacionLaboral:
+          "Tamizaje preventivo negativo. Este resultado no constituye un diagnóstico clínico.",
+
+        dimensiones: {
+          clasificacion:
+            "negativo",
+
+          respuestas_positivas_1_4:
+            [],
+
+          respuesta_pregunta_5:
+            null,
+
+          riesgo_agudo:
+            false
+        },
+
+        metadata: {
+          instrumento:
+            "ASQ-NIMH",
+
+          clasificacion:
+            "negativo",
+
+          requiere_pregunta_5:
+            false,
+
+          riesgo_agudo:
+            false
+        }
+      };
+    }
+
+    // ================================================
+    // ALGUNA 1-4 = SÍ → P5 OBLIGATORIA
+    // ================================================
+
+    if (
+      !mapa.asq_05
+    ) {
+      throw new Error(
+        "Debes responder la pregunta 5 del ASQ porque existe al menos una respuesta afirmativa en las preguntas 1 a 4."
+      );
+    }
+
+    const pregunta5Positiva =
+      Number(
+        mapa.asq_05
+          ?.valor_respuesta
+      ) === 1;
+
+    // ================================================
+    // POSITIVO AGUDO
+    // ================================================
+
+    if (
+      pregunta5Positiva
+    ) {
+      return {
+        puntajeTotal:
+          positivasIniciales.length +
+          1,
+
+        resultadoTexto:
+          "ASQ: tamizaje positivo agudo.",
+
+        interpretacion:
+          "Se registró una respuesta afirmativa en la pregunta 5 del ASQ. El resultado corresponde a un tamizaje positivo agudo y requiere evaluación inmediata de seguridad por personal capacitado.",
+
+        interpretacionLaboral:
+          "Resultado preventivo de atención inmediata. Debe activarse el protocolo institucional de seguridad y canalización correspondiente. El ASQ no constituye por sí mismo un diagnóstico.",
+
+        dimensiones: {
+          clasificacion:
+            "positivo_agudo",
+
+          respuestas_positivas_1_4:
+            positivasIniciales,
+
+          respuesta_pregunta_5:
+            "Sí",
+
+          riesgo_agudo:
+            true
+        },
+
+        metadata: {
+          instrumento:
+            "ASQ-NIMH",
+
+          clasificacion:
+            "positivo_agudo",
+
+          requiere_pregunta_5:
+            true,
+
+          riesgo_agudo:
+            true
+        }
+      };
+    }
+
+    // ================================================
+    // POSITIVO NO AGUDO
+    // ================================================
+
+    return {
+      puntajeTotal:
+        positivasIniciales.length,
+
+      resultadoTexto:
+        "ASQ: tamizaje positivo no agudo.",
+
+      interpretacion:
+        "Se registró al menos una respuesta afirmativa en las preguntas 1 a 4 y una respuesta negativa en la pregunta 5. El resultado corresponde a un tamizaje positivo no agudo.",
+
+      interpretacionLaboral:
+        "Se requiere una evaluación breve de seguridad para determinar los siguientes pasos y la posible necesidad de una valoración de salud mental. El ASQ no constituye por sí mismo un diagnóstico.",
+
+      dimensiones: {
+        clasificacion:
+          "positivo_no_agudo",
+
+        respuestas_positivas_1_4:
+          positivasIniciales,
+
+        respuesta_pregunta_5:
+          "No",
+
+        riesgo_agudo:
+          false
+      },
+
+      metadata: {
+        instrumento:
+          "ASQ-NIMH",
+
+        clasificacion:
+          "positivo_no_agudo",
+
+        requiere_pregunta_5:
+          true,
+
+        riesgo_agudo:
+          false
+      }
+    };
+  };
+
+
+// ==================================================
+// IPIP-50
+// ==================================================
 
 const esIPIP50 =
   habilitacion => {
@@ -1788,7 +2170,8 @@ const calcularIPIP50Empleado =
 
       dimensionesEsperadas[
         dimension
-      ].reactivos += 1;
+      ].reactivos +=
+        1;
     }
 
     for (
@@ -1892,6 +2275,11 @@ const calcularIPIP50Empleado =
     };
   };
 
+
+// ==================================================
+// ORVIS-92
+// ==================================================
+
 const esORVIS92 =
   habilitacion => {
     const nombre =
@@ -1967,65 +2355,89 @@ const calcularORVIS92Empleado =
       leadership: {
         etiqueta:
           "Liderazgo",
-        esperados: 12,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          12,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       organization: {
         etiqueta:
           "Organización",
-        esperados: 13,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          13,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       altruism: {
         etiqueta:
           "Altruismo",
-        esperados: 13,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          13,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       creativity: {
         etiqueta:
           "Creatividad",
-        esperados: 14,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          14,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       analysis: {
         etiqueta:
           "Análisis",
-        esperados: 10,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          10,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       production: {
         etiqueta:
           "Producción / actividades prácticas",
-        esperados: 10,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          10,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       adventure: {
         etiqueta:
           "Aventura",
-        esperados: 10,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          10,
+        suma:
+          0,
+        reactivos:
+          0
       },
 
       erudition: {
         etiqueta:
           "Erudición",
-        esperados: 10,
-        suma: 0,
-        reactivos: 0
+        esperados:
+          10,
+        suma:
+          0,
+        reactivos:
+          0
       }
     };
 
@@ -2088,7 +2500,8 @@ const calcularORVIS92Empleado =
 
       dimensionesEsperadas[
         dimension
-      ].reactivos += 1;
+      ].reactivos +=
+        1;
     }
 
     for (
@@ -2206,6 +2619,10 @@ const calcularORVIS92Empleado =
       dimensiones
     };
   };
+
+  // ==================================================
+// PRE-EVALUACIÓN IA
+// ==================================================
 
 const generarYGuardarPreevaluacionEvaluacionRH =
   async ({
@@ -2347,6 +2764,11 @@ REGLAS DE EXTENSIÓN:
     }
   };
 
+
+// ==================================================
+// FINALIZAR PRUEBA DEL EMPLEADO
+// ==================================================
+
 export const finalizarPruebaEmpleado =
   async (
     req,
@@ -2419,6 +2841,10 @@ export const finalizarPruebaEmpleado =
       await connection
         .beginTransaction();
 
+      // ==================================================
+      // TOTAL PREGUNTAS
+      // ==================================================
+
       const [totalPreguntasRows] =
         await connection.query(
           `
@@ -2457,6 +2883,10 @@ export const finalizarPruebaEmpleado =
           });
       }
 
+      // ==================================================
+      // TOTAL RESPUESTAS
+      // ==================================================
+
       const [totalRespuestasRows] =
         await connection.query(
           `
@@ -2481,7 +2911,13 @@ export const finalizarPruebaEmpleado =
           0
         );
 
+      // ASQ puede terminar con 4 respuestas.
+      // El propio calcularASQEmpleado valida el flujo.
+
       if (
+        !esASQ(
+          habilitacion
+        ) &&
         totalRespuestas <
         totalPreguntas
       ) {
@@ -2520,7 +2956,59 @@ export const finalizarPruebaEmpleado =
           habilitacion
         );
 
+      // ==================================================
+      // ASQ
+      // ==================================================
+
       if (
+        esASQ(
+          habilitacion
+        )
+      ) {
+        const resultadoASQ =
+          await calcularASQEmpleado(
+            habilitacion
+              .id_habilitacion,
+            connection
+          );
+
+        puntajeTotal =
+          Number(
+            resultadoASQ
+              ?.puntajeTotal ||
+            0
+          );
+
+        resultadoTexto =
+          resultadoASQ
+            ?.resultadoTexto ||
+          "ASQ procesado.";
+
+        interpretacion =
+          resultadoASQ
+            ?.interpretacion ||
+          null;
+
+        interpretacionLaboral =
+          resultadoASQ
+            ?.interpretacionLaboral ||
+          null;
+
+        dimensiones =
+          resultadoASQ
+            ?.dimensiones ||
+          null;
+
+        metadataEvaluacion =
+          resultadoASQ
+            ?.metadata ||
+          null;
+
+      // ==================================================
+      // MOTOR DE EVALUACIONES
+      // ==================================================
+
+      } else if (
         motorEvaluacion
       ) {
         const resultadoMotor =
@@ -2564,6 +3052,10 @@ export const finalizarPruebaEmpleado =
             ?.metadata ||
           null;
 
+      // ==================================================
+      // IPIP
+      // ==================================================
+
       } else if (
         esIPIP50(
           habilitacion
@@ -2605,6 +3097,10 @@ export const finalizarPruebaEmpleado =
           resultadoIPIP
             .dimensiones;
 
+      // ==================================================
+      // ORVIS
+      // ==================================================
+
       } else if (
         esORVIS92(
           habilitacion
@@ -2645,6 +3141,10 @@ export const finalizarPruebaEmpleado =
         dimensiones =
           resultadoORVIS
             .dimensiones;
+
+      // ==================================================
+      // PRUEBA GENÉRICA
+      // ==================================================
 
       } else {
         const [puntajeRows] =
@@ -2689,6 +3189,10 @@ export const finalizarPruebaEmpleado =
         metadataEvaluacion =
           null;
       }
+
+      // ==================================================
+      // BUSCAR RESULTADO EXISTENTE
+      // ==================================================
 
       const [resultadoExistente] =
         await connection.query(
@@ -2801,6 +3305,10 @@ export const finalizarPruebaEmpleado =
             .insertId;
       }
 
+      // ==================================================
+      // COMPLETAR EVALUACIÓN
+      // ==================================================
+
       await connection.query(
         `
           UPDATE pruebas_empleados_habilitadas
@@ -2821,16 +3329,31 @@ export const finalizarPruebaEmpleado =
       await connection
         .commit();
 
-      const preevaluacionIA =
-        await generarYGuardarPreevaluacionEvaluacionRH({
-          idResultado,
-          habilitacion,
-          puntajeTotal,
-          resultadoTexto,
-          interpretacion,
-          interpretacionLaboral,
-          dimensiones
-        });
+      // ==================================================
+      // IA
+      //
+      // ASQ NO USA IA PARA INTERPRETAR RIESGO.
+      // ==================================================
+
+      let preevaluacionIA =
+        null;
+
+      if (
+        !esASQ(
+          habilitacion
+        )
+      ) {
+        preevaluacionIA =
+          await generarYGuardarPreevaluacionEvaluacionRH({
+            idResultado,
+            habilitacion,
+            puntajeTotal,
+            resultadoTexto,
+            interpretacion,
+            interpretacionLaboral,
+            dimensiones
+          });
+      }
 
       return res.json({
         success: true,
@@ -2875,6 +3398,9 @@ export const finalizarPruebaEmpleado =
             metadataEvaluacion,
 
           interpretacion_pendiente:
+            !esASQ(
+              habilitacion
+            ) &&
             !motorEvaluacion &&
             !esIPIP50(
               habilitacion
@@ -2934,6 +3460,10 @@ export const finalizarPruebaEmpleado =
       }
     }
   };
+
+  // ==================================================
+// CANCELAR EVALUACIÓN
+// ==================================================
 
 export const cancelarPruebaEmpleado =
   async (
@@ -3080,6 +3610,11 @@ export const cancelarPruebaEmpleado =
         });
     }
   };
+
+
+// ==================================================
+// ELIMINAR EVALUACIÓN CANCELADA
+// ==================================================
 
 export const eliminarPruebaCanceladaEmpleado =
   async (
