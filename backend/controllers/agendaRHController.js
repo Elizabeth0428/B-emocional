@@ -32,6 +32,24 @@ const enteroPositivo =
 
 // ==================================================
 // VALIDAR USUARIO RH
+//
+// PERMITE:
+//
+// 1. Usuario RH
+//    rol = rh
+//    area = rh
+//
+// 2. Admin RH
+//    tipo_admin = normal
+//    area = rh
+//
+// 3. Master
+//    tipo_admin = master
+//
+// 4. Independiente RH
+//    rol = independiente
+//    area = independiente
+//    perfil_independiente = rh
 // ==================================================
 
 const validarUsuarioRH =
@@ -42,6 +60,7 @@ const validarUsuarioRH =
         user?.id_usuario
       );
 
+
     if (!idUsuario) {
 
       return {
@@ -50,22 +69,44 @@ const validarUsuarioRH =
         message:
           "No se pudo identificar al usuario"
       };
+
     }
 
+
+    // ==================================================
+    // CONSULTAR CONTEXTO REAL DEL USUARIO
+    //
+    // No dependemos solamente del JWT porque el
+    // perfil_independiente pertenece a organizaciones.
+    // ==================================================
 
     const [rows] =
       await pool.query(
         `
           SELECT
-            id_usuario,
-            rol,
-            area,
-            tipo_admin
+            u.id_usuario,
+            u.rol,
+            u.area,
+            u.tipo_admin,
+            u.id_admin_padre,
+            u.id_organizacion,
+            u.estado,
 
-          FROM usuarios
+            o.tipo
+              AS tipo_organizacion,
+
+            o.perfil_independiente,
+            o.estado
+              AS estado_organizacion
+
+          FROM usuarios u
+
+          LEFT JOIN organizaciones o
+            ON o.id_organizacion =
+               u.id_organizacion
 
           WHERE
-            id_usuario = ?
+            u.id_usuario = ?
 
           LIMIT 1
         `,
@@ -83,6 +124,7 @@ const validarUsuarioRH =
         message:
           "Usuario no encontrado"
       };
+
     }
 
 
@@ -108,6 +150,49 @@ const validarUsuarioRH =
       );
 
 
+    const perfilIndependiente =
+      normalizar(
+        usuario
+          .perfil_independiente
+      );
+
+
+    const estadoUsuario =
+      normalizar(
+        usuario.estado
+      );
+
+
+    const estadoOrganizacion =
+      normalizar(
+        usuario
+          .estado_organizacion
+      );
+
+
+    // ==================================================
+    // VALIDAR ESTADO DEL USUARIO
+    // ==================================================
+
+    if (
+      estadoUsuario &&
+      estadoUsuario !== "activo"
+    ) {
+
+      return {
+        ok: false,
+        status: 403,
+        message:
+          "Tu usuario no se encuentra activo"
+      };
+
+    }
+
+
+    // ==================================================
+    // TIPOS DE USUARIO PERMITIDOS
+    // ==================================================
+
     const esRH =
       rol === "rh" &&
       area === "rh";
@@ -122,10 +207,41 @@ const validarUsuarioRH =
       tipoAdmin === "master";
 
 
+    const esIndependienteRH =
+      rol === "independiente" &&
+      area === "independiente" &&
+      perfilIndependiente === "rh";
+
+
+    // ==================================================
+    // VALIDAR ORGANIZACIÓN DE INDEPENDIENTE
+    // ==================================================
+
+    if (
+      esIndependienteRH &&
+      estadoOrganizacion &&
+      estadoOrganizacion !== "activa"
+    ) {
+
+      return {
+        ok: false,
+        status: 403,
+        message:
+          "La membresía del perfil independiente no se encuentra activa"
+      };
+
+    }
+
+
+    // ==================================================
+    // VALIDAR ACCESO RH
+    // ==================================================
+
     if (
       !esRH &&
       !esAdminRH &&
-      !esMaster
+      !esMaster &&
+      !esIndependienteRH
     ) {
 
       return {
@@ -134,12 +250,46 @@ const validarUsuarioRH =
         message:
           "No tienes permiso para utilizar la Agenda RH"
       };
+
     }
 
 
     return {
+
       ok: true,
-      usuario
+
+      usuario,
+
+      contexto: {
+
+        idUsuario:
+          enteroPositivo(
+            usuario.id_usuario
+          ),
+
+        idOrganizacion:
+          enteroPositivo(
+            usuario.id_organizacion
+          ),
+
+        rol,
+
+        area,
+
+        tipoAdmin,
+
+        perfilIndependiente,
+
+        esRH,
+
+        esAdminRH,
+
+        esMaster,
+
+        esIndependienteRH
+
+      }
+
     };
 
   };
