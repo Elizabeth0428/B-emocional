@@ -32,8 +32,8 @@
     "jsonwebtoken": "^9.0.2",
     "mime-types": "^3.0.1",
     "multer": "^2.5.0",
-    "mysql2": "^3.26.0",
-    "nodemailer": "^10.6.0",
+    "mysql2": "^3.26.6",
+    "nodemailer": "^10.6.6",
     "openai": "^5.20.0",
     "pdfkit": "^0.19.1",
     "peer": "^1.0.2"
