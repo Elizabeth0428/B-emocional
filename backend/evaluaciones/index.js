@@ -1,9 +1,9 @@
 // ==================================================
 // REGISTRO CENTRAL DE MOTORES DE EVALUACIÓN
 //
-// IMPORTANTE:
+//   Dato:
 // - pruebaEmpleadoController.js solo llama a este registro.
-// - Las nuevas pruebas se agregan aquí.
+// - Las nuevas pruebas se deben agregar aquí.
 // - Cada prueba conserva su cálculo en su propio archivo.
 // - La IA NO se genera aquí.
 // ==================================================
@@ -18,6 +18,9 @@ import {
 } from "./who5.js";
 
 
+import phq9 from "./phq9.js";
+
+
 // ==================================================
 // MOTORES REGISTRADOS
 // ==================================================
@@ -26,7 +29,9 @@ const evaluaciones = [
 
   gad7,
 
-  who5
+  who5,
+
+  phq9
 
 ];
 
