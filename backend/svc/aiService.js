@@ -6,6 +6,247 @@ import {
 
 import fs from "fs";
 
+import {
+  registrarConsumoIA
+} from "./consumoService.js";
+
+
+/* ==================================================
+   NORMALIZAR TOKENS DE GEMINI
+================================================== */
+
+function obtenerTokensGemini(
+  result
+) {
+
+  const usage =
+    result?.response
+      ?.usageMetadata ||
+    {};
+
+
+  const tokensEntrada =
+    Number(
+      usage.promptTokenCount ||
+      0
+    );
+
+
+  const tokensSalida =
+    Number(
+      usage.candidatesTokenCount ||
+      0
+    );
+
+
+  const tokensRazonamiento =
+    Number(
+      usage.thoughtsTokenCount ||
+      0
+    );
+
+
+  const tokensTotal =
+    Number(
+      usage.totalTokenCount ||
+      (
+        tokensEntrada +
+        tokensSalida +
+        tokensRazonamiento
+      )
+    );
+
+
+  return {
+    tokens_entrada:
+      tokensEntrada,
+
+    tokens_salida:
+      tokensSalida,
+
+    tokens_razonamiento:
+      tokensRazonamiento,
+
+    tokens_total:
+      tokensTotal
+  };
+}
+
+
+/* ==================================================
+   NORMALIZAR TOKENS DE OPENAI
+================================================== */
+
+function obtenerTokensOpenAI(
+  response
+) {
+
+  const usage =
+    response?.usage ||
+    {};
+
+
+  const tokensEntrada =
+    Number(
+      usage.prompt_tokens ||
+      0
+    );
+
+
+  const tokensSalida =
+    Number(
+      usage.completion_tokens ||
+      0
+    );
+
+
+  const tokensRazonamiento =
+    Number(
+      usage.completion_tokens_details
+        ?.reasoning_tokens ||
+      0
+    );
+
+
+  const tokensTotal =
+    Number(
+      usage.total_tokens ||
+      (
+        tokensEntrada +
+        tokensSalida +
+        tokensRazonamiento
+      )
+    );
+
+
+  return {
+    tokens_entrada:
+      tokensEntrada,
+
+    tokens_salida:
+      tokensSalida,
+
+    tokens_razonamiento:
+      tokensRazonamiento,
+
+    tokens_total:
+      tokensTotal
+  };
+}
+
+
+/* ==================================================
+   MOSTRAR CONSUMO EN CONSOLA
+
+   Sirve para comprobar en consola
+   los tokens devueltos por Gemini/OpenAI.
+
+   El mismo consumo también se guarda
+   en la tabla consumo_ia.
+================================================== */
+
+function mostrarConsumoTokens({
+  proveedor,
+  modelo,
+  tokens_entrada,
+  tokens_salida,
+  tokens_razonamiento,
+  tokens_total
+}) {
+
+  console.log(
+    "📊 CONSUMO IA:",
+    {
+      proveedor,
+      modelo,
+
+      tokens_entrada:
+        Number(
+          tokens_entrada ||
+          0
+        ),
+
+      tokens_salida:
+        Number(
+          tokens_salida ||
+          0
+        ),
+
+      tokens_razonamiento:
+        Number(
+          tokens_razonamiento ||
+          0
+        ),
+
+      tokens_total:
+        Number(
+          tokens_total ||
+          0
+        )
+    }
+  );
+}
+
+
+/* ==================================================
+   GUARDAR CONSUMO EN MYSQL
+
+   El contexto es opcional para no romper
+   llamadas existentes.
+
+   Puede recibir:
+   - idOrganizacion
+   - idUsuario
+   - modulo
+   - operacion
+================================================== */
+
+async function guardarConsumoIA({
+  contexto = {},
+  proveedor,
+  modelo,
+  tokens
+}) {
+
+  const {
+    idOrganizacion = null,
+    idUsuario = null,
+    modulo = "ia",
+    operacion = "generar_reporte"
+  } = contexto || {};
+
+
+  await registrarConsumoIA({
+    idOrganizacion,
+    idUsuario,
+
+    proveedor,
+    modelo,
+
+    modulo,
+    operacion,
+
+    tokensEntrada:
+      tokens?.tokens_entrada ||
+      0,
+
+    tokensSalida:
+      tokens?.tokens_salida ||
+      0,
+
+    tokensRazonamiento:
+      tokens?.tokens_razonamiento ||
+      0,
+
+    tokensTotal:
+      tokens?.tokens_total ||
+      0,
+
+    exitoso:
+      true
+  });
+}
+
 
 /* ==================================================
    TRANSCRIBIR AUDIO O VIDEO CON GEMINI
@@ -13,7 +254,8 @@ import fs from "fs";
 
 export async function transcribirMultimedia(
   rutaArchivo,
-  mimeType = "audio/webm"
+  mimeType = "audio/webm",
+  contexto = {}
 ) {
 
   if (!geminiModel) {
@@ -32,17 +274,7 @@ export async function transcribirMultimedia(
     );
 
   }
-  
-  
-  const mimeCrudo = String(mimeType || "audio/webm")
-    .split(";")[0]
-    .trim()
-    .toLowerCase();
 
-  const mimeLimpio =
-    mimeCrudo.startsWith("audio/") || mimeCrudo.startsWith("video/")
-    ? mimeCrudo
-    : "video/webm";
 
   const archivoBuffer =
     fs.readFileSync(
@@ -61,6 +293,7 @@ Transcribe fielmente el contenido hablado de esta grabación
 de una sesión psicológica en español.
 
 REGLAS:
+
 - Transcribe únicamente lo que realmente se escucha.
 - Puede haber más de una persona hablando.
 - No inventes quién habla si no puede distinguirse.
@@ -95,20 +328,19 @@ REGLAS:
         mimeType
       );
 
-      console.log(
-        "📦 MIME enviado a Gemini:",
-        mimeLimpio
-      );
 
       const result =
         await geminiModel.generateContent([
           {
-            text: prompt
+            text:
+              prompt
           },
           {
             inlineData: {
-              mimeType: mimeLimpio,
-              data: archivoBase64
+              mimeType,
+
+              data:
+                archivoBase64
             }
           }
         ]);
@@ -130,6 +362,44 @@ REGLAS:
       }
 
 
+      const tokens =
+        obtenerTokensGemini(
+          result
+        );
+
+
+      mostrarConsumoTokens({
+        proveedor:
+          "gemini",
+
+        modelo:
+          "gemini-2.5-flash",
+
+        ...tokens
+      });
+
+
+      await guardarConsumoIA({
+        contexto: {
+          ...contexto,
+          modulo:
+            contexto?.modulo ||
+            "multimedia",
+          operacion:
+            contexto?.operacion ||
+            "transcribir_multimedia"
+        },
+
+        proveedor:
+          "gemini",
+
+        modelo:
+          "gemini-2.5-flash",
+
+        tokens
+      });
+
+
       console.log(
         "✅ Grabación transcrita con Gemini. Caracteres:",
         texto.length
@@ -138,8 +408,14 @@ REGLAS:
 
       return {
         texto,
+
+        proveedor:
+          "gemini",
+
         modelo:
-          "gemini-2.5-flash"
+          "gemini-2.5-flash",
+
+        ...tokens
       };
 
 
@@ -206,12 +482,14 @@ REGLAS:
 ================================================== */
 
 export async function transcribirAudio(
-  rutaArchivo
+  rutaArchivo,
+  contexto = {}
 ) {
 
   return transcribirMultimedia(
     rutaArchivo,
-    "audio/webm"
+    "audio/webm",
+    contexto
   );
 
 }
@@ -220,17 +498,27 @@ export async function transcribirAudio(
 /* ==================================================
    GENERAR REPORTE IA CON METADATOS
 
-   NUEVA FUNCIÓN:
-   devuelve texto + proveedor + modelo.
+   Devuelve:
 
-   Esto permite saber qué IA generó realmente
-   el reporte, incluyendo fallback.
+   - texto
+   - proveedor
+   - modelo
+   - tokens_entrada
+   - tokens_salida
+   - tokens_razonamiento
+   - tokens_total
+
+   También conserva el fallback
+   Gemini -> OpenAI
+   o
+   OpenAI -> Gemini
 ================================================== */
 
 export async function generarReporteIAConMeta(
   prompt,
   maxTokens = 1000,
-  systemPrompt = null
+  systemPrompt = null,
+  contexto = {}
 ) {
 
   const sistema =
@@ -293,12 +581,54 @@ ${prompt}
       }
 
 
-      return {
-        texto,
+      const tokens =
+        obtenerTokensGemini(
+          result
+        );
+
+
+      mostrarConsumoTokens({
         proveedor:
           "gemini",
+
         modelo:
-          "gemini"
+          "gemini-2.5-flash",
+
+        ...tokens
+      });
+
+
+      await guardarConsumoIA({
+        contexto: {
+          ...contexto,
+          modulo:
+            contexto?.modulo ||
+            "ia",
+          operacion:
+            contexto?.operacion ||
+            "generar_reporte"
+        },
+
+        proveedor:
+          "gemini",
+
+        modelo:
+          "gemini-2.5-flash",
+
+        tokens
+      });
+
+
+      return {
+        texto,
+
+        proveedor:
+          "gemini",
+
+        modelo:
+          "gemini-2.5-flash",
+
+        ...tokens
       };
 
 
@@ -316,6 +646,10 @@ ${prompt}
 
       }
 
+
+      /* ==============================================
+         FALLBACK A OPENAI
+      ============================================== */
 
       console.log(
         "🔄 Cambiando a OpenAI como respaldo..."
@@ -371,12 +705,54 @@ ${prompt}
       }
 
 
-      return {
-        texto,
+      const tokens =
+        obtenerTokensOpenAI(
+          response
+        );
+
+
+      mostrarConsumoTokens({
         proveedor:
           "openai-fallback",
+
         modelo:
-          "gpt-4o-mini"
+          "gpt-4o-mini",
+
+        ...tokens
+      });
+
+
+      await guardarConsumoIA({
+        contexto: {
+          ...contexto,
+          modulo:
+            contexto?.modulo ||
+            "ia",
+          operacion:
+            contexto?.operacion ||
+            "generar_reporte"
+        },
+
+        proveedor:
+          "openai-fallback",
+
+        modelo:
+          "gpt-4o-mini",
+
+        tokens
+      });
+
+
+      return {
+        texto,
+
+        proveedor:
+          "openai-fallback",
+
+        modelo:
+          "gpt-4o-mini",
+
+        ...tokens
       };
 
     }
@@ -388,7 +764,10 @@ ${prompt}
      OPENAI PRIMARIO
   ================================================== */
 
-  if (openaiClient) {
+  if (
+    IA_PROVIDER === "openai" &&
+    openaiClient
+  ) {
 
     console.log(
       "🤖 Usando OpenAI para generar reporte..."
@@ -444,25 +823,186 @@ ${prompt}
     }
 
 
-    return {
-      texto,
+    const tokens =
+      obtenerTokensOpenAI(
+        response
+      );
+
+
+    mostrarConsumoTokens({
       proveedor:
         "openai",
+
       modelo:
-        "gpt-4o-mini"
+        "gpt-4o-mini",
+
+      ...tokens
+    });
+
+
+    await guardarConsumoIA({
+      contexto: {
+        ...contexto,
+        modulo:
+          contexto?.modulo ||
+          "ia",
+        operacion:
+          contexto?.operacion ||
+          "generar_reporte"
+      },
+
+      proveedor:
+        "openai",
+
+      modelo:
+        "gpt-4o-mini",
+
+      tokens
+    });
+
+
+    return {
+      texto,
+
+      proveedor:
+        "openai",
+
+      modelo:
+        "gpt-4o-mini",
+
+      ...tokens
     };
 
   }
 
 
   /* ==================================================
-     GEMINI COMO RESPALDO SI OPENAI NO EXISTE
+     OPENAI DISPONIBLE COMO OPCIÓN SECUNDARIA
+
+     Esto conserva compatibilidad si IA_PROVIDER
+     llega con algún valor inesperado.
+  ================================================== */
+
+  if (
+    openaiClient &&
+    !geminiModel
+  ) {
+
+    console.log(
+      "🔄 Gemini no disponible. Usando OpenAI..."
+    );
+
+
+    const response =
+      await openaiClient
+        .chat
+        .completions
+        .create({
+
+          model:
+            "gpt-4o-mini",
+
+          messages: [
+            {
+              role:
+                "system",
+
+              content:
+                sistema
+            },
+            {
+              role:
+                "user",
+
+              content:
+                prompt
+            }
+          ],
+
+          max_tokens:
+            maxTokens
+
+        });
+
+
+    const texto =
+      response
+        .choices?.[0]
+        ?.message?.content
+        ?.trim() ||
+      "";
+
+
+    if (!texto) {
+
+      throw new Error(
+        "OpenAI no devolvió contenido."
+      );
+
+    }
+
+
+    const tokens =
+      obtenerTokensOpenAI(
+        response
+      );
+
+
+    mostrarConsumoTokens({
+      proveedor:
+        "openai-fallback",
+
+      modelo:
+        "gpt-4o-mini",
+
+      ...tokens
+    });
+
+
+    await guardarConsumoIA({
+      contexto: {
+        ...contexto,
+        modulo:
+          contexto?.modulo ||
+          "ia",
+        operacion:
+          contexto?.operacion ||
+          "generar_reporte"
+      },
+
+      proveedor:
+        "openai-fallback",
+
+      modelo:
+        "gpt-4o-mini",
+
+      tokens
+    });
+
+
+    return {
+      texto,
+
+      proveedor:
+        "openai-fallback",
+
+      modelo:
+        "gpt-4o-mini",
+
+      ...tokens
+    };
+
+  }
+
+
+  /* ==================================================
+     GEMINI COMO RESPALDO
   ================================================== */
 
   if (geminiModel) {
 
     console.log(
-      "🔄 OpenAI no disponible. Usando Gemini..."
+      "🔄 OpenAI no disponible o proveedor no válido. Usando Gemini..."
     );
 
 
@@ -499,12 +1039,54 @@ ${prompt}
     }
 
 
-    return {
-      texto,
+    const tokens =
+      obtenerTokensGemini(
+        result
+      );
+
+
+    mostrarConsumoTokens({
       proveedor:
         "gemini-fallback",
+
       modelo:
-        "gemini"
+        "gemini-2.5-flash",
+
+      ...tokens
+    });
+
+
+    await guardarConsumoIA({
+      contexto: {
+        ...contexto,
+        modulo:
+          contexto?.modulo ||
+          "ia",
+        operacion:
+          contexto?.operacion ||
+          "generar_reporte"
+      },
+
+      proveedor:
+        "gemini-fallback",
+
+      modelo:
+        "gemini-2.5-flash",
+
+      tokens
+    });
+
+
+    return {
+      texto,
+
+      proveedor:
+        "gemini-fallback",
+
+      modelo:
+        "gemini-2.5-flash",
+
+      ...tokens
     };
 
   }
@@ -522,14 +1104,23 @@ ${prompt}
    COMPATIBILIDAD CON CLÍNICA
 
    IMPORTANTE:
-   sigue devolviendo STRING para no romper
-   iaController.js ni el módulo clínico.
+
+   Esta función continúa devolviendo STRING.
+
+   Por eso NO rompe:
+   - iaController.js
+   - módulo clínico
+   - llamadas existentes
+
+   El conteo de tokens ocurre internamente
+   en generarReporteIAConMeta().
 ================================================== */
 
 export async function generarReporteIA(
   prompt,
   maxTokens = 1000,
-  systemPrompt = null
+  systemPrompt = null,
+  contexto = {}
 ) {
 
   try {
@@ -538,7 +1129,8 @@ export async function generarReporteIA(
       await generarReporteIAConMeta(
         prompt,
         maxTokens,
-        systemPrompt
+        systemPrompt,
+        contexto
       );
 
 
@@ -568,7 +1160,8 @@ export async function analyzeWithIA(
   paciente,
   pruebas,
   emociones,
-  reporte
+  reporte,
+  contexto = {}
 ) {
 
   const prompt = `
@@ -613,7 +1206,16 @@ que ayuda a psicólogos.
 
 No realices diagnósticos definitivos.
 No inventes información.
-Utiliza únicamente los datos proporcionados.`
+Utiliza únicamente los datos proporcionados.`,
+    {
+      ...contexto,
+      modulo:
+        contexto?.modulo ||
+        "clinica",
+      operacion:
+        contexto?.operacion ||
+        "analizar_paciente"
+    }
   );
 
 }

@@ -19,7 +19,22 @@ export async function generarAnalisisIA(req, res) {
         paciente,
         pruebas,
         emociones,
-        reporte
+        reporte,
+        {
+          idOrganizacion:
+            req.user?.id_organizacion ||
+            null,
+
+          idUsuario:
+            req.user?.id_usuario ||
+            null,
+
+          modulo:
+            "clinica",
+
+          operacion:
+            "analizar_datos_paciente"
+        }
       );
 
     return res.json({
@@ -1677,7 +1692,23 @@ ${contexto}
     const analisis =
       await generarReporteIA(
         prompt,
-        420
+        420,
+        null,
+        {
+          idOrganizacion:
+            req.user?.id_organizacion ||
+            null,
+
+          idUsuario:
+            req.user?.id_usuario ||
+            null,
+
+          modulo:
+            "clinica",
+
+          operacion:
+            "preanalisis_sesion"
+        }
       );
 
     if (

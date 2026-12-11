@@ -535,6 +535,404 @@ const Dashboard = ({ onNavigate }) => {
     esPsicologo
   ]);
 
+
+
+  // ==================================================
+  // CONSUMO DEL PLAN
+  // ==================================================
+
+  const [
+    consumoPlan,
+    setConsumoPlan
+  ] = useState(null);
+
+  const [
+    consumoLoading,
+    setConsumoLoading
+  ] = useState(true);
+
+  const [
+    consumoError,
+    setConsumoError
+  ] = useState(null);
+
+  const [
+    mostrarAyudaIA,
+    setMostrarAyudaIA
+  ] = useState(false);
+
+  const [
+    mostrarRecargas,
+    setMostrarRecargas
+  ] = useState(false);
+
+  const [
+    recargaLoading,
+    setRecargaLoading
+  ] = useState(false);
+
+  const [
+    recargaMensaje,
+    setRecargaMensaje
+  ] = useState(null);
+
+  const [
+    paqueteProcesando,
+    setPaqueteProcesando
+  ] = useState(null);
+
+  const [
+    paquetesRecarga,
+    setPaquetesRecarga
+  ] = useState([]);
+
+  const [
+    paquetesLoading,
+    setPaquetesLoading
+  ] = useState(false);
+
+  const cargarPaquetesRecarga =
+    async () => {
+
+      try {
+
+        setPaquetesLoading(true);
+
+        const token =
+          getToken();
+
+        if (!token) {
+          setPaquetesRecarga([]);
+          return;
+        }
+
+        const response =
+          await fetch(
+            `${API_URL}/api/consumo/paquetes`,
+            {
+              headers: {
+                Authorization:
+                  `Bearer ${token}`
+              }
+            }
+          );
+
+        const data =
+          await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data?.message ||
+            "No fue posible consultar los paquetes."
+          );
+        }
+
+        setPaquetesRecarga(
+          Array.isArray(
+            data?.paquetes
+          )
+            ? data.paquetes
+            : []
+        );
+
+      } catch (error) {
+
+        console.warn(
+          "⚠️ Error cargando paquetes de recarga:",
+          error
+        );
+
+        setPaquetesRecarga([]);
+
+      } finally {
+
+        setPaquetesLoading(false);
+
+      }
+    };
+
+  const comprarRecarga =
+    async (
+      paquete
+    ) => {
+
+      try {
+
+        setRecargaLoading(
+          true
+        );
+
+        setPaqueteProcesando(
+          paquete?.codigo ||
+          null
+        );
+
+        setRecargaMensaje(
+          null
+        );
+
+
+        const token =
+          getToken();
+
+
+        if (!token) {
+
+          throw new Error(
+            "No se encontró una sesión válida."
+          );
+
+        }
+
+
+        const response =
+          await fetch(
+            `${API_URL}/api/consumo/recargas/comprar`,
+            {
+
+              method:
+                "POST",
+
+              headers: {
+
+                "Content-Type":
+                  "application/json",
+
+                Authorization:
+                  `Bearer ${token}`
+
+              },
+
+              body:
+                JSON.stringify({
+
+                  paquete:
+                    paquete?.codigo
+
+                })
+
+            }
+          );
+
+
+        const data =
+          await response.json();
+
+
+        if (!response.ok) {
+
+          throw new Error(
+
+            data?.message ||
+
+            "No fue posible preparar el pago de la recarga."
+
+          );
+
+        }
+
+
+        /*
+          Mercado Pago puede devolver:
+
+          - sandbox_init_point durante pruebas
+          - init_point en producción
+
+          Preferimos sandbox_init_point si existe.
+        */
+
+        const checkoutUrl =
+
+          data
+            ?.mercado_pago
+            ?.sandbox_init_point ||
+
+          data
+            ?.mercado_pago
+            ?.init_point ||
+
+          null;
+
+
+        if (!checkoutUrl) {
+
+          throw new Error(
+            "Mercado Pago no devolvió el enlace de pago."
+          );
+
+        }
+
+
+        setRecargaMensaje(
+          "✅ Pago preparado. Redirigiendo a Mercado Pago..."
+        );
+
+
+        /*
+          IMPORTANTE:
+
+          Aquí NO aumentamos tokens.
+          La recarga permanece pendiente.
+
+          Los tokens se acreditarán únicamente
+          cuando Mercado Pago confirme el pago
+          mediante el webhook.
+        */
+
+        window.location.assign(
+          checkoutUrl
+        );
+
+
+      } catch (error) {
+
+        console.error(
+          "❌ Error preparando pago de recarga:",
+          error
+        );
+
+
+        setRecargaMensaje(
+          `⚠️ ${
+            error?.message ||
+            "No fue posible preparar el pago de la recarga."
+          }`
+        );
+
+
+        setRecargaLoading(
+          false
+        );
+
+        setPaqueteProcesando(
+          null
+        );
+
+      }
+
+    };
+
+  useEffect(() => {
+    const cargarConsumoPlan =
+      async () => {
+        try {
+          setConsumoLoading(true);
+          setConsumoError(null);
+
+          const token =
+            getToken();
+
+          if (!token) {
+            setConsumoPlan(null);
+            return;
+          }
+
+          // El Master administra planes desde su panel comercial,
+          // por lo que no mostramos consumo personal aquí.
+          if (esMaster) {
+            setConsumoPlan(null);
+            return;
+          }
+
+          const response =
+            await fetch(
+              `${API_URL}/api/consumo/resumen`,
+              {
+                headers: {
+                  Authorization:
+                    `Bearer ${token}`
+                }
+              }
+            );
+
+          const data =
+            await response.json();
+
+          if (!response.ok) {
+            throw new Error(
+              data?.message ||
+              "No fue posible consultar el consumo del plan."
+            );
+          }
+
+          setConsumoPlan(data);
+
+          console.log(
+            "📊 Consumo del plan:",
+            data
+          );
+
+        } catch (error) {
+          console.warn(
+            "⚠️ Error cargando consumo del plan:",
+            error
+          );
+
+          setConsumoPlan(null);
+          setConsumoError(
+            error?.message ||
+            "No fue posible cargar el consumo del plan."
+          );
+
+        } finally {
+          setConsumoLoading(false);
+        }
+      };
+
+    cargarConsumoPlan();
+
+  }, [
+    esMaster,
+    user?.id_usuario
+  ]);
+
+  const formatearNumero =
+    valor =>
+      new Intl.NumberFormat(
+        "es-MX"
+      ).format(
+        Number(valor || 0)
+      );
+
+  const formatearFecha =
+    valor => {
+      if (!valor) {
+        return "Sin fecha";
+      }
+
+      const fecha =
+        new Date(
+          `${String(valor).slice(0, 10)}T00:00:00`
+        );
+
+      if (
+        Number.isNaN(
+          fecha.getTime()
+        )
+      ) {
+        return String(valor);
+      }
+
+      return fecha.toLocaleDateString(
+        "es-MX",
+        {
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric"
+        }
+      );
+    };
+
+  const porcentajeSeguro =
+    valor =>
+      Math.max(
+        0,
+        Math.min(
+          Number(valor || 0),
+          100
+        )
+      );
+
   // ==================================================
   // TUTORIAL Y GUÍA
   // ==================================================
@@ -1978,6 +2376,875 @@ const workflow =
           />
         )}
 
+
+
+        {/* ============================================
+            PLAN / CONSUMO
+        ============================================ */}
+
+        {!esMaster && (
+          <section
+            style={
+              usageSection
+            }
+          >
+            <div
+              style={
+                usageSectionHeader
+              }
+            >
+              <div>
+                <h2
+                  style={
+                    usageSectionTitle
+                  }
+                >
+                  📊 Mi plan y consumo
+                </h2>
+
+                <p
+                  style={
+                    usageSectionSubtitle
+                  }
+                >
+                  Consulta tu almacenamiento y el uso mensual de Inteligencia Artificial.
+                </p>
+              </div>
+
+              {consumoPlan?.plan && (
+                <div
+                  style={
+                    planBadge
+                  }
+                >
+                  {consumoPlan.plan.nombre || "Plan"}
+                </div>
+              )}
+            </div>
+
+            {consumoLoading ? (
+              <div
+                style={
+                  usageLoading
+                }
+              >
+                🔄 Cargando información de tu plan...
+              </div>
+            ) : consumoError ? (
+              <div
+                style={
+                  usageError
+                }
+              >
+                ⚠️ {consumoError}
+              </div>
+            ) : consumoPlan ? (
+              <div
+                style={
+                  usageGrid
+                }
+              >
+                <div
+                  style={
+                    usageCard
+                  }
+                >
+                  <div
+                    style={
+                      usageCardTop
+                    }
+                  >
+                    <span
+                      style={
+                        usageIcon
+                      }
+                    >
+                      💾
+                    </span>
+
+                    <div>
+                      <div
+                        style={
+                          usageLabel
+                        }
+                      >
+                        Almacenamiento
+                      </div>
+
+                      <div
+                        style={
+                          usageValue
+                        }
+                      >
+                        {Number(
+                          consumoPlan
+                            ?.almacenamiento
+                            ?.usado_mb || 0
+                        ).toFixed(2)} MB
+                        {" / "}
+                        {formatearNumero(
+                          consumoPlan
+                            ?.almacenamiento
+                            ?.limite_mb || 0
+                        )} MB
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    style={
+                      progressTrack
+                    }
+                  >
+                    <div
+                      style={{
+                        ...progressFillBlue,
+                        width:
+                          `${porcentajeSeguro(
+                            consumoPlan
+                              ?.almacenamiento
+                              ?.porcentaje
+                          )}%`
+                      }}
+                    />
+                  </div>
+
+                  <div
+                    style={
+                      usageFooterRow
+                    }
+                  >
+                    <span>
+                      {porcentajeSeguro(
+                        consumoPlan
+                          ?.almacenamiento
+                          ?.porcentaje
+                      ).toFixed(1)}% usado
+                    </span>
+
+                    <span>
+                      {Number(
+                        consumoPlan
+                          ?.almacenamiento
+                          ?.disponible_mb || 0
+                      ).toFixed(2)} MB disponibles
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    ...usageCard,
+                    position: "relative",
+                    zIndex:
+                      mostrarAyudaIA
+                        ? 30
+                        : 1
+                  }}
+                >
+                  <button
+                    type="button"
+                    title="¿Cómo funcionan los tokens?"
+                    style={{
+                      ...usageHelpButton,
+                      ...(mostrarAyudaIA
+                        ? usageHelpButtonActive
+                        : {})
+                    }}
+                    onClick={() =>
+                      setMostrarAyudaIA(
+                        actual =>
+                          !actual
+                      )
+                    }
+                  >
+                    ?
+                  </button>
+
+                  {mostrarAyudaIA && (
+                    <div
+                      style={
+                        usageHelpPopover
+                      }
+                    >
+                      <div
+                        style={
+                          usageHelpArrow
+                        }
+                      />
+
+                      <div
+                        style={
+                          usageHelpHeader
+                        }
+                      >
+                        <span>
+                          ❓
+                        </span>
+
+                        <strong>
+                          ¿Cómo funcionan los tokens de IA?
+                        </strong>
+
+                        <button
+                          type="button"
+                          style={
+                            usageHelpClose
+                          }
+                          onClick={() =>
+                            setMostrarAyudaIA(
+                              false
+                            )
+                          }
+                        >
+                          ×
+                        </button>
+                      </div>
+
+                      <div
+                        style={
+                          usageHelpText
+                        }
+                      >
+                        <p>
+                          Tu cuenta tiene{" "}
+                          <strong>
+                            {formatearNumero(
+                              consumoPlan
+                                ?.ia
+                                ?.tokens_plan_mensuales ||
+                              consumoPlan
+                                ?.ia
+                                ?.limite_tokens ||
+                              0
+                            )} tokens
+                          </strong>{" "}
+                          de IA disponibles por mes.
+                        </p>
+
+                        {Number(
+                          consumoPlan
+                            ?.plan
+                            ?.licencias_totales ||
+                          1
+                        ) > 1 && (
+                          <p>
+                            El plan de la organización incluye{" "}
+                            <strong>
+                              {formatearNumero(
+                                consumoPlan
+                                  ?.plan
+                                  ?.tokens_organizacion ||
+                                0
+                              )} tokens
+                            </strong>{" "}
+                            y se divide entre{" "}
+                            <strong>
+                              {formatearNumero(
+                                consumoPlan
+                                  ?.plan
+                                  ?.licencias_totales ||
+                                1
+                              )} licencias
+                            </strong>.
+                          </p>
+                        )}
+
+                        <p>
+                          Un reporte puede consumir aproximadamente
+                          entre 1,500 y 3,000 tokens, dependiendo de
+                          la extensión y del análisis realizado.
+                        </p>
+
+                        <p>
+                          Los tokens incluidos en el plan se renuevan
+                          cada mes. Los tokens comprados en recargas
+                          <strong> se acumulan y no se pierden</strong>.
+                        </p>
+
+                        <p>
+                          Primero se utilizan los tokens del plan y,
+                          cuando se terminan, se utilizan los tokens
+                          acumulados de las recargas.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    style={
+                      usageCardTop
+                    }
+                  >
+                    <span
+                      style={
+                        usageIcon
+                      }
+                    >
+                      🤖
+                    </span>
+
+                    <div>
+                      <div
+                        style={
+                          usageLabel
+                        }
+                      >
+                        IA mensual
+                      </div>
+
+                      <div
+                        style={
+                          usageValue
+                        }
+                      >
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_plan_consumidos ??
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_usados ??
+                          0
+                        )}
+                        {" / "}
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_plan_mensuales ??
+                          consumoPlan
+                            ?.ia
+                            ?.limite_tokens ??
+                          0
+                        )} tokens
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    style={
+                      progressTrack
+                    }
+                  >
+                    <div
+                      style={{
+                        ...progressFillPurple,
+                        width:
+                          `${porcentajeSeguro(
+                            consumoPlan
+                              ?.ia
+                              ?.porcentaje
+                          )}%`
+                      }}
+                    />
+                  </div>
+
+                  <div
+                    style={
+                      usageFooterRow
+                    }
+                  >
+                    <span>
+                      {porcentajeSeguro(
+                        consumoPlan
+                          ?.ia
+                          ?.porcentaje
+                      ).toFixed(1)}% usado
+                    </span>
+
+                    <span>
+                      {formatearNumero(
+                        consumoPlan
+                          ?.ia
+                          ?.tokens_plan_disponibles ??
+                        consumoPlan
+                          ?.ia
+                          ?.tokens_disponibles ??
+                        0
+                      )} del plan
+                    </span>
+                  </div>
+
+                  <div
+                    style={
+                      tokenSummary
+                    }
+                  >
+                    <div
+                      style={
+                        tokenSummarySectionTitle
+                      }
+                    >
+                      Consumo
+                    </div>
+
+                    <div
+                      style={
+                        tokenSummaryRow
+                      }
+                    >
+                      <span>
+                        Consumidos del plan
+                      </span>
+
+                      <strong>
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_plan_consumidos ||
+                          0
+                        )}
+                      </strong>
+                    </div>
+
+                    <div
+                      style={{
+                        ...tokenSummaryRow,
+                        marginTop: 6
+                      }}
+                    >
+                      <span>
+                        Consumidos de recargas
+                      </span>
+
+                      <strong>
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_recarga_consumidos ||
+                          0
+                        )}
+                      </strong>
+                    </div>
+
+                    <div
+                      style={
+                        tokenSummaryDivider
+                      }
+                    />
+
+                    <div
+                      style={
+                        tokenSummarySectionTitle
+                      }
+                    >
+                      Saldo disponible
+                    </div>
+
+                    <div
+                      style={
+                        tokenSummaryRow
+                      }
+                    >
+                      <span>
+                        Disponible del plan
+                      </span>
+
+                      <strong>
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_plan_disponibles ||
+                          0
+                        )}
+                      </strong>
+                    </div>
+
+                    <div
+                      style={{
+                        ...tokenSummaryRow,
+                        marginTop: 6
+                      }}
+                    >
+                      <span>
+                        🔋 Recargas acumuladas
+                      </span>
+
+                      <strong>
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_recarga_disponibles ||
+                          0
+                        )}
+                      </strong>
+                    </div>
+
+                    <div
+                      style={{
+                        ...tokenSummaryRow,
+                        ...tokenSummaryTotal
+                      }}
+                    >
+                      <span>
+                        Total disponible
+                      </span>
+
+                      <strong>
+                        {formatearNumero(
+                          consumoPlan
+                            ?.ia
+                            ?.tokens_total_disponibles ||
+                          0
+                        )} tokens
+                      </strong>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    style={
+                      rechargeButton
+                    }
+                    onClick={() => {
+                      setRecargaMensaje(
+                        null
+                      );
+
+                      setMostrarRecargas(
+                        true
+                      );
+
+                      cargarPaquetesRecarga();
+                    }}
+                  >
+                    💳 Comprar recarga
+                  </button>
+
+                  <div
+                    style={
+                      rechargePrice
+                    }
+                  >
+                    Elige el paquete que necesites.
+                    Los tokens comprados se acumulan.
+                  </div>
+
+                  {recargaMensaje && (
+                    <div
+                      style={
+                        recargaMensaje.startsWith(
+                          "✅"
+                        )
+                          ? rechargeSuccess
+                          : rechargeError
+                      }
+                    >
+                      {recargaMensaje}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={
+                    usageCard
+                  }
+                >
+                  <div
+                    style={
+                      usageCardTop
+                    }
+                  >
+                    <span
+                      style={
+                        usageIcon
+                      }
+                    >
+                      💳
+                    </span>
+
+                    <div>
+                      <div
+                        style={
+                          usageLabel
+                        }
+                      >
+                        Suscripción
+                      </div>
+
+                      <div
+                        style={
+                          usageValue
+                        }
+                      >
+                        {consumoPlan
+                          ?.plan
+                          ?.nombre ||
+                          "Plan activo"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    style={
+                      subscriptionInfo
+                    }
+                  >
+                    <div>
+                      <strong>
+                        Estado:
+                      </strong>{" "}
+                      {String(
+                        consumoPlan
+                          ?.plan
+                          ?.estado ||
+                        "sin estado"
+                      )}
+                    </div>
+
+                    <div>
+                      <strong>
+                        Próxima renovación:
+                      </strong>{" "}
+                      {formatearFecha(
+                        consumoPlan
+                          ?.plan
+                          ?.proxima_renovacion
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        )}
+
+        {mostrarRecargas && (
+          <div
+            style={
+              rechargeModalOverlay
+            }
+            onClick={() => {
+              if (!recargaLoading) {
+                setMostrarRecargas(
+                  false
+                );
+              }
+            }}
+          >
+            <div
+              style={
+                rechargeModal
+              }
+              onClick={
+                event =>
+                  event.stopPropagation()
+              }
+            >
+              <button
+                type="button"
+                style={
+                  rechargeModalClose
+                }
+                disabled={
+                  recargaLoading
+                }
+                onClick={() =>
+                  setMostrarRecargas(
+                    false
+                  )
+                }
+              >
+                ×
+              </button>
+
+              <div
+                style={
+                  rechargeModalHeader
+                }
+              >
+                <div
+                  style={
+                    rechargeModalIcon
+                  }
+                >
+                  🤖
+                </div>
+
+                <div>
+                  <h3
+                    style={
+                      rechargeModalTitle
+                    }
+                  >
+                    Recargas de IA
+                  </h3>
+
+                  <p
+                    style={
+                      rechargeModalSubtitle
+                    }
+                  >
+                    Los tokens comprados se acumulan y no
+                    se pierden cuando renueva tu plan.
+                  </p>
+                </div>
+              </div>
+
+              {paquetesLoading ? (
+                <div
+                  style={
+                    rechargePackagesLoading
+                  }
+                >
+                  🔄 Cargando paquetes disponibles...
+                </div>
+              ) : paquetesRecarga.length === 0 ? (
+                <div
+                  style={
+                    rechargePackagesEmpty
+                  }
+                >
+                  Por ahora no hay paquetes de recarga
+                  disponibles para este tipo de cuenta.
+                </div>
+              ) : (
+                <div
+                  style={
+                    rechargePackagesGrid
+                  }
+                >
+                  {paquetesRecarga.map(
+                    paquete => (
+                      <div
+                        key={
+                          paquete.codigo
+                        }
+                        style={{
+                          ...rechargePackageCard,
+                          ...(paquete.recomendada
+                            ? rechargePackageRecommended
+                            : {})
+                        }}
+                      >
+                        {paquete.recomendada && (
+                          <div
+                            style={
+                              rechargeRecommendedBadge
+                            }
+                          >
+                            ⭐ Recomendada
+                          </div>
+                        )}
+
+                        <div
+                          style={
+                            rechargePackageLabel
+                          }
+                        >
+                          {paquete.nombre}
+                        </div>
+
+                        <div
+                          style={
+                            rechargePackageTokens
+                          }
+                        >
+                          {formatearNumero(
+                            paquete.tokens
+                          )}
+                        </div>
+
+                        <div
+                          style={
+                            rechargePackageUnit
+                          }
+                        >
+                          tokens IA
+                        </div>
+
+                        <div
+                          style={
+                            rechargePackagePrice
+                          }
+                        >
+                          ${formatearNumero(
+                            paquete.precio_mxn
+                          )} MXN
+                        </div>
+
+                        {Number(
+                          consumoPlan
+                            ?.plan
+                            ?.licencias_totales ||
+                          1
+                        ) > 1 && (
+                          <div
+                            style={
+                              rechargePerLicense
+                            }
+                          >
+                            {formatearNumero(
+                              Math.floor(
+                                Number(
+                                  paquete.tokens ||
+                                  0
+                                ) /
+                                Math.max(
+                                  Number(
+                                    consumoPlan
+                                      ?.plan
+                                      ?.licencias_totales ||
+                                    1
+                                  ),
+                                  1
+                                )
+                              )
+                            )} por licencia
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          style={{
+                            ...rechargePackageButton,
+                            ...(paquete.recomendada
+                              ? rechargePackageButtonRecommended
+                              : {}),
+                            opacity:
+                              recargaLoading
+                                ? 0.65
+                                : 1,
+                            cursor:
+                              recargaLoading
+                                ? "wait"
+                                : "pointer"
+                          }}
+                          disabled={
+                            recargaLoading
+                          }
+                          onClick={() =>
+                            comprarRecarga(
+                              paquete
+                            )
+                          }
+                        >
+                          {paqueteProcesando ===
+                          paquete.codigo
+                            ? "Preparando pago..."
+                            : "Ir a pagar"}
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+
+              <div
+                style={
+                  rechargeModalNote
+                }
+              >
+                🔒 El pago se procesa de forma segura
+                mediante Mercado Pago. Los tokens no se
+                acreditan al seleccionar el paquete:
+                se agregan únicamente cuando Mercado Pago
+                confirma que el pago fue aprobado.
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ============================================
             TARJETAS
         ============================================ */}
@@ -2945,6 +4212,526 @@ const avatarContainer = {
   width: 390, minHeight: 170, display: "flex", justifyContent: "center",
   alignItems: "center", background: "transparent", position: "relative",
   overflow: "visible", boxSizing: "border-box", transform: "translateY(-15px)"
+};
+
+
+
+const usageSection = {
+  maxWidth: 1150,
+  margin: "0 auto 28px",
+  padding: 26,
+  background: "rgba(255,255,255,.94)",
+  border: "1px solid #E2EAF5",
+  borderRadius: 20,
+  boxShadow: "0 8px 24px rgba(40,80,140,.08)",
+  position: "relative",
+  zIndex: 3,
+  boxSizing: "border-box"
+};
+
+const usageSectionHeader = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 16,
+  marginBottom: 20,
+  flexWrap: "wrap"
+};
+
+const usageSectionTitle = {
+  margin: "0 0 5px",
+  color: "#172B4D",
+  fontSize: 21,
+  fontWeight: 900
+};
+
+const usageSectionSubtitle = {
+  margin: 0,
+  color: "#667085",
+  fontSize: 13,
+  lineHeight: 1.5
+};
+
+const planBadge = {
+  padding: "8px 13px",
+  borderRadius: 999,
+  background: "#EEF4FF",
+  border: "1px solid #D7E5FF",
+  color: "#2167D5",
+  fontSize: 12,
+  fontWeight: 900
+};
+
+const usageGrid = {
+  display: "grid",
+  gridTemplateColumns: "repeat(3,minmax(0,1fr))",
+  gap: 18
+};
+
+const usageCard = {
+  minHeight: 155,
+  padding: 20,
+  borderRadius: 16,
+  border: "1px solid #E4EAF2",
+  background: "#FFF",
+  boxShadow: "0 6px 18px rgba(40,80,140,.06)",
+  boxSizing: "border-box"
+};
+
+const usageCardTop = {
+  display: "flex",
+  alignItems: "center",
+  gap: 12,
+  marginBottom: 18
+};
+
+const usageIcon = {
+  width: 46,
+  height: 46,
+  borderRadius: 13,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  background: "#F3F7FD",
+  fontSize: 23,
+  flexShrink: 0
+};
+
+const usageLabel = {
+  color: "#667085",
+  fontSize: 12,
+  fontWeight: 800,
+  marginBottom: 3
+};
+
+const usageValue = {
+  color: "#172B4D",
+  fontSize: 17,
+  fontWeight: 900,
+  lineHeight: 1.35
+};
+
+const progressTrack = {
+  width: "100%",
+  height: 9,
+  borderRadius: 999,
+  background: "#EDF2F7",
+  overflow: "hidden",
+  marginBottom: 10
+};
+
+const progressFillBlue = {
+  height: "100%",
+  borderRadius: 999,
+  background: "linear-gradient(90deg,#2167D5,#65A1F5)",
+  transition: "width .35s ease"
+};
+
+const progressFillPurple = {
+  height: "100%",
+  borderRadius: 999,
+  background: "linear-gradient(90deg,#7540D5,#A56CF1)",
+  transition: "width .35s ease"
+};
+
+const usageFooterRow = {
+  display: "flex",
+  justifyContent: "space-between",
+  gap: 10,
+  flexWrap: "wrap",
+  color: "#667085",
+  fontSize: 11,
+  fontWeight: 700
+};
+
+const usageHelpButton = {
+  position: "absolute",
+  top: 12,
+  right: 12,
+  width: 27,
+  height: 27,
+  borderRadius: "50%",
+  border: "1px solid #D5E2F4",
+  background: "#F1F6FD",
+  color: "#2167D5",
+  fontWeight: 900,
+  fontSize: 14,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  cursor: "help",
+  zIndex: 8
+};
+
+const usageHelpButtonActive = {
+  background: "#2167D5",
+  color: "#FFF",
+  border: "1px solid #2167D5",
+  boxShadow: "0 4px 12px rgba(33,103,213,.22)"
+};
+
+const usageHelpPopover = {
+  position: "absolute",
+  top: 48,
+  right: 12,
+  width: 330,
+  maxWidth: "calc(100% - 24px)",
+  padding: "15px 16px",
+  background: "#FFF",
+  border: "1px solid #D7E3F3",
+  borderRadius: 14,
+  boxShadow: "0 14px 34px rgba(30,60,100,.18)",
+  zIndex: 50,
+  boxSizing: "border-box"
+};
+
+const usageHelpArrow = {
+  position: "absolute",
+  top: -7,
+  right: 15,
+  width: 12,
+  height: 12,
+  background: "#FFF",
+  borderLeft: "1px solid #D7E3F3",
+  borderTop: "1px solid #D7E3F3",
+  transform: "rotate(45deg)"
+};
+
+const usageHelpHeader = {
+  display: "grid",
+  gridTemplateColumns: "24px 1fr 26px",
+  gap: 8,
+  alignItems: "center",
+  color: "#172B4D",
+  fontSize: 13,
+  marginBottom: 10
+};
+
+const usageHelpClose = {
+  width: 26,
+  height: 26,
+  borderRadius: "50%",
+  border: "none",
+  background: "#F1F5F9",
+  color: "#64748B",
+  fontSize: 18,
+  fontWeight: 800,
+  cursor: "pointer",
+  lineHeight: 1
+};
+
+const usageHelpText = {
+  color: "#52657C",
+  fontSize: 12,
+  lineHeight: 1.55
+};
+
+const tokenSummary = {
+  marginTop: 14,
+  padding: "10px 12px",
+  borderRadius: 12,
+  background: "#F8FAFD",
+  border: "1px solid #E7EDF6"
+};
+
+const tokenSummarySectionTitle = {
+  color: "#253A59",
+  fontSize: 10,
+  fontWeight: 900,
+  textTransform: "uppercase",
+  letterSpacing: ".35px",
+  marginBottom: 8
+};
+
+const tokenSummaryDivider = {
+  height: 1,
+  background: "#E0E7F0",
+  margin: "10px 0"
+};
+
+const tokenSummaryRow = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 10,
+  color: "#52657C",
+  fontSize: 11,
+  lineHeight: 1.4
+};
+
+const tokenSummaryTotal = {
+  marginTop: 8,
+  paddingTop: 8,
+  borderTop: "1px solid #E0E7F0",
+  color: "#172B4D"
+};
+
+const rechargeButton = {
+  width: "100%",
+  marginTop: 12,
+  border: "none",
+  borderRadius: 10,
+  padding: "9px 10px",
+  background: "linear-gradient(135deg,#7540D5,#9C6DE8)",
+  color: "#FFF",
+  fontSize: 11,
+  fontWeight: 900
+};
+
+const rechargePrice = {
+  marginTop: 7,
+  color: "#667085",
+  fontSize: 10,
+  lineHeight: 1.4,
+  textAlign: "center"
+};
+
+const rechargeSuccess = {
+  marginTop: 9,
+  padding: "8px 9px",
+  borderRadius: 9,
+  background: "#ECF9EF",
+  border: "1px solid #BEE8C7",
+  color: "#237A35",
+  fontSize: 10,
+  fontWeight: 700,
+  lineHeight: 1.4
+};
+
+const rechargeError = {
+  marginTop: 9,
+  padding: "8px 9px",
+  borderRadius: 9,
+  background: "#FFF4F4",
+  border: "1px solid #F2C9C9",
+  color: "#A33A3A",
+  fontSize: 10,
+  fontWeight: 700,
+  lineHeight: 1.4
+};
+
+const rechargeModalOverlay = {
+  position: "fixed",
+  inset: 0,
+  background: "rgba(15, 35, 65, .48)",
+  backdropFilter: "blur(3px)",
+  zIndex: 9999,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: 20,
+  boxSizing: "border-box"
+};
+
+const rechargeModal = {
+  position: "relative",
+  width: "min(760px, 96vw)",
+  maxHeight: "90vh",
+  overflowY: "auto",
+  background: "#FFF",
+  borderRadius: 22,
+  padding: "26px",
+  boxShadow: "0 24px 70px rgba(18,44,85,.28)",
+  border: "1px solid #DFE8F5",
+  boxSizing: "border-box"
+};
+
+const rechargeModalClose = {
+  position: "absolute",
+  top: 14,
+  right: 14,
+  width: 32,
+  height: 32,
+  borderRadius: "50%",
+  border: "none",
+  background: "#F1F5FA",
+  color: "#607086",
+  fontSize: 22,
+  fontWeight: 800,
+  lineHeight: 1,
+  cursor: "pointer"
+};
+
+const rechargeModalHeader = {
+  display: "flex",
+  alignItems: "center",
+  gap: 14,
+  paddingRight: 40,
+  marginBottom: 22
+};
+
+const rechargeModalIcon = {
+  width: 50,
+  height: 50,
+  borderRadius: 14,
+  background: "#F2ECFF",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: 25,
+  flexShrink: 0
+};
+
+const rechargeModalTitle = {
+  margin: 0,
+  color: "#112A4E",
+  fontSize: 23,
+  fontWeight: 900
+};
+
+const rechargeModalSubtitle = {
+  margin: "5px 0 0",
+  color: "#627189",
+  fontSize: 13,
+  lineHeight: 1.45
+};
+
+const rechargePackagesLoading = {
+  padding: "30px 14px",
+  borderRadius: 14,
+  background: "#F7F9FC",
+  color: "#607086",
+  textAlign: "center",
+  fontSize: 13,
+  fontWeight: 700
+};
+
+const rechargePackagesEmpty = {
+  padding: "30px 14px",
+  borderRadius: 14,
+  background: "#F7F9FC",
+  color: "#607086",
+  textAlign: "center",
+  fontSize: 13,
+  lineHeight: 1.5
+};
+
+const rechargePackagesGrid = {
+  display: "grid",
+  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+  gap: 14
+};
+
+const rechargePackageCard = {
+  position: "relative",
+  border: "1px solid #DDE6F2",
+  borderRadius: 16,
+  padding: "20px 16px 16px",
+  background: "#FFF",
+  textAlign: "center",
+  boxShadow: "0 5px 16px rgba(31,65,110,.06)"
+};
+
+const rechargePackageRecommended = {
+  border: "2px solid #8651DD",
+  background: "#FBF9FF",
+  boxShadow: "0 8px 22px rgba(125,75,210,.14)"
+};
+
+const rechargeRecommendedBadge = {
+  position: "absolute",
+  top: -11,
+  left: "50%",
+  transform: "translateX(-50%)",
+  whiteSpace: "nowrap",
+  padding: "4px 10px",
+  borderRadius: 999,
+  background: "#8651DD",
+  color: "#FFF",
+  fontSize: 10,
+  fontWeight: 900
+};
+
+const rechargePackageLabel = {
+  color: "#66758B",
+  fontSize: 12,
+  fontWeight: 800,
+  marginBottom: 8
+};
+
+const rechargePackageTokens = {
+  color: "#102A4F",
+  fontSize: 26,
+  lineHeight: 1,
+  fontWeight: 950
+};
+
+const rechargePackageUnit = {
+  marginTop: 5,
+  color: "#6E7D92",
+  fontSize: 11,
+  fontWeight: 700
+};
+
+const rechargePackagePrice = {
+  marginTop: 14,
+  color: "#7540D5",
+  fontSize: 20,
+  fontWeight: 950
+};
+
+const rechargePerLicense = {
+  marginTop: 8,
+  color: "#66758B",
+  fontSize: 10,
+  fontWeight: 800
+};
+
+const rechargePackageButton = {
+  width: "100%",
+  marginTop: 14,
+  padding: "10px 9px",
+  borderRadius: 10,
+  border: "1px solid #CCD9EA",
+  background: "#F5F8FD",
+  color: "#1A4F9C",
+  fontSize: 11,
+  fontWeight: 900
+};
+
+const rechargePackageButtonRecommended = {
+  border: "none",
+  background: "linear-gradient(135deg,#7540D5,#9C6DE8)",
+  color: "#FFF"
+};
+
+const rechargeModalNote = {
+  marginTop: 18,
+  padding: "11px 13px",
+  borderRadius: 11,
+  background: "#F5F8FD",
+  color: "#637289",
+  fontSize: 11,
+  lineHeight: 1.5,
+  border: "1px solid #E1E9F4"
+};
+
+const subscriptionInfo = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 9,
+  color: "#52657C",
+  fontSize: 12,
+  lineHeight: 1.45
+};
+
+const usageLoading = {
+  padding: "16px 18px",
+  borderRadius: 12,
+  background: "#F5F8FD",
+  color: "#52657C",
+  fontSize: 13,
+  fontWeight: 700
+};
+
+const usageError = {
+  padding: "16px 18px",
+  borderRadius: 12,
+  background: "#FFF7E8",
+  border: "1px solid #F7D79A",
+  color: "#8A6116",
+  fontSize: 13,
+  fontWeight: 700
 };
 
 const cardsContainer = {

@@ -135,6 +135,12 @@ import {iniciarBackupsAutomaticos} from "./jobs/backupsJob.js";
 import checkoutRoutes from "./routes/checkout.js";
 
 // ============================================================
+// CONSUMO
+// ============================================================
+
+import consumoRoutes from "./routes/consumo.js";
+
+// ============================================================
 // PAGOS MIRRORSOUL / MERCADO PAGO
 // ============================================================
 
@@ -872,6 +878,19 @@ console.log(
 import independienteManualRoutes from "./routes/independienteManual.js";
 
 
+
+// ==================================================
+// CONSUMO / PLAN
+// ==================================================
+
+app.use(
+  "/api/consumo",
+  consumoRoutes
+);
+
+console.log(
+  "✅ Rutas de consumo cargadas"
+);
 
 // ==================================================
 // ARCHIVOS UPLOADS

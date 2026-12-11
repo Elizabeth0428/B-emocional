@@ -2,84 +2,180 @@
 // backend/controllers/pagosController.js
 // ============================================================
 
-import {
-  crearSuscripcion,
-  obtenerSuscripcion,
-  obtenerPago,
-  validarWebhook,
-} from "../svc/mercadoPagoService.js";
+import pool from "../config/database.js";
 
 import {
+
+  crearSuscripcion,
+
+  obtenerSuscripcion,
+
+  obtenerPago,
+
+  validarWebhook
+
+} from "../svc/mercadoPagoService.js";
+
+
+import {
+
   guardarContratacionPendiente,
+
   actualizarEstadoMercadoPago,
+
   obtenerContratacionPorReferencia,
-  activarContratacionAutorizada,
+
+  activarContratacionAutorizada
+
 } from "../svc/contratacionPagoService.js";
+
+
+import {
+
+  activarRecargaIA
+
+} from "../svc/consumoService.js";
+
 
 // ============================================================
 // PRECIOS DE PLANES
 // ============================================================
 
 const PLANES = {
+
   independiente: {
-    nombre: "Independiente",
-    licencias: 1,
-    mensual: Number(
-      process.env.PRECIO_INDEPENDIENTE_MENSUAL || 0
-    ),
-    anual: Number(
-      process.env.PRECIO_INDEPENDIENTE_ANUAL || 0
-    ),
+
+    nombre:
+      "Independiente",
+
+    licencias:
+      1,
+
+    mensual:
+      Number(
+        process.env
+          .PRECIO_INDEPENDIENTE_MENSUAL ||
+        0
+      ),
+
+    anual:
+      Number(
+        process.env
+          .PRECIO_INDEPENDIENTE_ANUAL ||
+        0
+      )
+
   },
+
 
   clinica: {
-    nombre: "Clínica",
-    licencias: 5,
-    mensual: Number(
-      process.env.PRECIO_CLINICA_MENSUAL || 0
-    ),
-    anual: Number(
-      process.env.PRECIO_CLINICA_ANUAL || 0
-    ),
+
+    nombre:
+      "Clínica",
+
+    licencias:
+      5,
+
+    mensual:
+      Number(
+        process.env
+          .PRECIO_CLINICA_MENSUAL ||
+        0
+      ),
+
+    anual:
+      Number(
+        process.env
+          .PRECIO_CLINICA_ANUAL ||
+        0
+      )
+
   },
+
 
   rh: {
-    nombre: "Recursos Humanos",
-    licencias: 5,
-    mensual: Number(
-      process.env.PRECIO_RH_MENSUAL || 0
-    ),
-    anual: Number(
-      process.env.PRECIO_RH_ANUAL || 0
-    ),
+
+    nombre:
+      "Recursos Humanos",
+
+    licencias:
+      5,
+
+    mensual:
+      Number(
+        process.env
+          .PRECIO_RH_MENSUAL ||
+        0
+      ),
+
+    anual:
+      Number(
+        process.env
+          .PRECIO_RH_ANUAL ||
+        0
+      )
+
   },
 
+
   educativo: {
-    nombre: "Educativo",
-    licencias: 5,
-    mensual: Number(
-      process.env.PRECIO_EDUCATIVO_MENSUAL || 0
-    ),
-    anual: Number(
-      process.env.PRECIO_EDUCATIVO_ANUAL || 0
-    ),
-  },
+
+    nombre:
+      "Educativo",
+
+    licencias:
+      5,
+
+    mensual:
+      Number(
+        process.env
+          .PRECIO_EDUCATIVO_MENSUAL ||
+        0
+      ),
+
+    anual:
+      Number(
+        process.env
+          .PRECIO_EDUCATIVO_ANUAL ||
+        0
+      )
+
+  }
+
 };
+
 
 // ============================================================
 // HELPERS
 // ============================================================
 
-function normalizarTexto(valor) {
+function normalizarTexto(
+  valor
+) {
+
   return valor == null
+
     ? ""
-    : String(valor).trim();
+
+    : String(
+        valor
+      )
+        .trim();
+
 }
 
-function normalizarCorreo(valor) {
-  return normalizarTexto(valor)
+
+function normalizarCorreo(
+  valor
+) {
+
+  return normalizarTexto(
+    valor
+  )
     .toLowerCase();
+
 }
+
 
 // ============================================================
 // RESOLVER PLAN
@@ -89,57 +185,96 @@ function resolverPlan(
   tipoPlan,
   periodo
 ) {
+
   const tipo =
-    normalizarTexto(tipoPlan)
+    normalizarTexto(
+      tipoPlan
+    )
       .toLowerCase();
 
-  const plan =
-    PLANES[tipo];
 
-  if (!plan) {
+  const plan =
+    PLANES[
+      tipo
+    ];
+
+
+  if (
+    !plan
+  ) {
+
     const error =
       new Error(
         "Plan no válido"
       );
 
-    error.status = 400;
+
+    error.status =
+      400;
+
 
     throw error;
+
   }
 
+
   const periodoFinal =
-    normalizarTexto(periodo)
-      .toLowerCase() === "anual"
+    normalizarTexto(
+      periodo
+    )
+      .toLowerCase() ===
+    "anual"
+
       ? "anual"
+
       : "mensual";
+
 
   const precio =
     Number(
-      plan[periodoFinal]
+      plan[
+        periodoFinal
+      ]
     );
 
+
   if (
-    !Number.isFinite(precio) ||
+    !Number.isFinite(
+      precio
+    ) ||
     precio <= 0
   ) {
+
     const error =
       new Error(
         `El precio del plan ${plan.nombre} (${periodoFinal}) todavía no está configurado`
       );
 
-    error.status = 409;
+
+    error.status =
+      409;
+
 
     throw error;
+
   }
 
+
   return {
+
     tipo,
+
     ...plan,
+
     periodo:
       periodoFinal,
-    precio,
+
+    precio
+
   };
+
 }
+
 
 // ============================================================
 // GET /api/pagos/precio
@@ -149,18 +284,28 @@ export async function obtenerPrecioPlan(
   req,
   res
 ) {
+
   try {
+
     const plan =
       resolverPlan(
+
         req.query.plan,
+
         req.query.periodo ||
-          "mensual"
+        "mensual"
+
       );
 
+
     return res.json({
-      ok: true,
+
+      ok:
+        true,
+
 
       plan: {
+
         tipo:
           plan.tipo,
 
@@ -177,29 +322,43 @@ export async function obtenerPrecioPlan(
           "MXN",
 
         licencias:
-          plan.licencias,
-      },
+          plan.licencias
+
+      }
+
     });
-  } catch (error) {
+
+
+  } catch (
+    error
+  ) {
+
     console.error(
       "❌ Error consultando precio:",
       error
     );
 
+
     return res
       .status(
         error.status ||
-          500
+        500
       )
       .json({
-        ok: false,
+
+        ok:
+          false,
 
         message:
           error.message ||
-          "No se pudo consultar el precio",
+          "No se pudo consultar el precio"
+
       });
+
   }
+
 }
+
 
 // ============================================================
 // POST /api/pagos/crear-suscripcion
@@ -209,20 +368,33 @@ export async function crearSuscripcionMirrorSoul(
   req,
   res
 ) {
+
   try {
+
     const {
+
       tipo_plan,
+
       periodo_facturacion,
+
       perfil_independiente,
+
       correo,
+
       nombre_responsable,
+
       nombre_organizacion,
+
       telefono,
+
       requiere_factura,
-      rfc,
+
+      rfc
+
     } =
       req.body ||
       {};
+
 
     // ========================================================
     // NORMALIZAR DATOS
@@ -234,31 +406,37 @@ export async function crearSuscripcionMirrorSoul(
       )
         .toLowerCase();
 
+
     const perfilIndependiente =
       normalizarTexto(
         perfil_independiente
       )
         .toLowerCase();
 
+
     const correoNormalizado =
       normalizarCorreo(
         correo
       );
+
 
     const responsableNormalizado =
       normalizarTexto(
         nombre_responsable
       );
 
+
     const organizacionNormalizada =
       normalizarTexto(
         nombre_organizacion
       );
 
+
     const telefonoNormalizado =
       normalizarTexto(
         telefono
       );
+
 
     const rfcNormalizado =
       normalizarTexto(
@@ -266,13 +444,17 @@ export async function crearSuscripcionMirrorSoul(
       )
         .toUpperCase();
 
+
     const requiereFactura =
       requiere_factura ===
         true ||
+
       requiere_factura ===
         1 ||
+
       requiere_factura ===
         "true";
+
 
     // ========================================================
     // VALIDACIONES
@@ -281,94 +463,144 @@ export async function crearSuscripcionMirrorSoul(
     if (
       !tipoPlan
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Falta tipo_plan",
+            "Falta tipo_plan"
+
         });
+
     }
 
+
     // ========================================================
-    // VALIDAR PERFIL DEL PLAN INDEPENDIENTE
+    // VALIDAR PERFIL INDEPENDIENTE
     // ========================================================
 
     if (
       tipoPlan ===
         "independiente" &&
+
       ![
         "clinica",
-        "rh",
+        "rh"
       ].includes(
         perfilIndependiente
       )
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Selecciona si utilizarás el plan Independiente como Psicología/Clínica o Recursos Humanos.",
+            "Selecciona si utilizarás el plan Independiente como Psicología/Clínica o Recursos Humanos."
+
         });
+
     }
+
 
     if (
       !correoNormalizado
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Falta el correo del responsable",
+            "Falta el correo del responsable"
+
         });
+
     }
+
 
     if (
       !responsableNormalizado
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Falta el nombre del responsable",
+            "Falta el nombre del responsable"
+
         });
+
     }
+
 
     if (
       tipoPlan !==
         "independiente" &&
+
       !organizacionNormalizada
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Falta el nombre de la organización",
+            "Falta el nombre de la organización"
+
         });
+
     }
+
 
     if (
       requiereFactura &&
       !rfcNormalizado
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "El RFC es obligatorio cuando se solicita factura",
+            "El RFC es obligatorio cuando se solicita factura"
+
         });
+
     }
+
 
     // ========================================================
     // PLAN Y PRECIO
@@ -376,19 +608,23 @@ export async function crearSuscripcionMirrorSoul(
 
     const plan =
       resolverPlan(
+
         tipoPlan,
+
         periodo_facturacion
+
       );
 
+
     // ========================================================
-    // URL DEL FRONTEND
+    // URL FRONTEND
     // ========================================================
 
     const frontendUrl =
       String(
         process.env
           .FRONTEND_URL ||
-          "http://localhost:5175"
+        "http://localhost:5175"
       )
         .trim()
         .replace(
@@ -396,64 +632,94 @@ export async function crearSuscripcionMirrorSoul(
           ""
         );
 
+
     // ========================================================
     // REFERENCIA ÚNICA
     // ========================================================
 
     const reference =
       [
+
         "MS",
+
         plan.tipo,
+
         plan.periodo,
-        Date.now(),
-      ].join("-");
+
+        Date.now()
+
+      ].join(
+        "-"
+      );
+
 
     // ========================================================
-    // FRECUENCIA DE SUSCRIPCIÓN
+    // FRECUENCIA
     // ========================================================
 
     const frequency =
       plan.periodo ===
-        "anual"
+      "anual"
+
         ? 12
+
         : 1;
 
+
     // ========================================================
-    // COMPRADOR DE PRUEBA MERCADO PAGO
+    // COMPRADOR MERCADO PAGO
     // ========================================================
 
     const modoPrueba =
-      process.env
-        .MERCADOPAGO_MODO_PRUEBA ===
+      String(
+        process.env
+          .MERCADOPAGO_MODO_PRUEBA ||
+        ""
+      )
+        .trim()
+        .toLowerCase() ===
       "true";
+
 
     const correoCompradorMP =
       modoPrueba
+
         ? normalizarCorreo(
             process.env
               .MERCADOPAGO_PAYER_TEST_EMAIL
           )
+
         : correoNormalizado;
+
 
     if (
       !correoCompradorMP
     ) {
+
       return res
-        .status(500)
+        .status(
+          500
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Falta configurar MERCADOPAGO_PAYER_TEST_EMAIL en el backend",
+            "Falta configurar MERCADOPAGO_PAYER_TEST_EMAIL en el backend"
+
         });
+
     }
 
+
     // ========================================================
-    // CREAR SUSCRIPCIÓN EN MERCADO PAGO
+    // CREAR SUSCRIPCIÓN MP
     // ========================================================
 
     const suscripcion =
       await crearSuscripcion({
+
         reason:
           `MirrorSoul - Plan ${plan.nombre}`,
 
@@ -472,22 +738,28 @@ export async function crearSuscripcionMirrorSoul(
           reference,
 
         backUrl:
-          `${frontendUrl}/pago-exitoso`,
+          `${frontendUrl}/pago-exitoso`
+
       });
+
 
     if (
       !suscripcion?.id
     ) {
+
       throw new Error(
         "Mercado Pago no devolvió el ID de la suscripción."
       );
+
     }
+
 
     // ========================================================
     // GUARDAR CONTRATACIÓN PENDIENTE
     // ========================================================
 
     await guardarContratacionPendiente({
+
       externalReference:
         reference,
 
@@ -499,8 +771,10 @@ export async function crearSuscripcionMirrorSoul(
 
       perfilIndependiente:
         plan.tipo ===
-          "independiente"
+        "independiente"
+
           ? perfilIndependiente
+
           : null,
 
       periodo:
@@ -524,28 +798,36 @@ export async function crearSuscripcionMirrorSoul(
 
       rfc:
         requiereFactura
+
           ? rfcNormalizado ||
             null
+
           : null,
 
       monto:
         plan.precio,
 
       moneda:
-        "MXN",
+        "MXN"
+
     });
 
+
     // ========================================================
-    // RESPUESTA AL FRONTEND
+    // RESPUESTA
     // ========================================================
 
     return res.json({
-      ok: true,
+
+      ok:
+        true,
 
       message:
         "Suscripción creada",
 
+
       plan: {
+
         tipo:
           plan.tipo,
 
@@ -562,10 +844,13 @@ export async function crearSuscripcionMirrorSoul(
           "MXN",
 
         licencias:
-          plan.licencias,
+          plan.licencias
+
       },
 
+
       contratacion: {
+
         nombre_responsable:
           responsableNormalizado,
 
@@ -575,8 +860,10 @@ export async function crearSuscripcionMirrorSoul(
 
         perfil_independiente:
           plan.tipo ===
-            "independiente"
+          "independiente"
+
             ? perfilIndependiente
+
             : null,
 
         correo:
@@ -591,12 +878,17 @@ export async function crearSuscripcionMirrorSoul(
 
         rfc:
           requiereFactura
+
             ? rfcNormalizado ||
               null
-            : null,
+
+            : null
+
       },
 
+
       mercado_pago: {
+
         id:
           suscripcion.id,
 
@@ -609,22 +901,32 @@ export async function crearSuscripcionMirrorSoul(
         external_reference:
           suscripcion
             .external_reference ||
-          reference,
-      },
+          reference
+
+      }
+
     });
-  } catch (error) {
+
+
+  } catch (
+    error
+  ) {
+
     console.error(
       "❌ Error creando suscripción Mercado Pago:",
       error
     );
 
+
     return res
       .status(
         error.status ||
-          500
+        500
       )
       .json({
-        ok: false,
+
+        ok:
+          false,
 
         message:
           error.message ||
@@ -632,10 +934,14 @@ export async function crearSuscripcionMirrorSoul(
 
         details:
           error.details ||
-          undefined,
+          undefined
+
       });
+
   }
+
 }
+
 
 // ============================================================
 // GET /api/pagos/suscripcion/:id
@@ -645,33 +951,41 @@ export async function obtenerEstadoSuscripcion(
   req,
   res
 ) {
+
   try {
+
     const {
-      id,
+      id
     } =
       req.params;
+
 
     if (
       !id
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Falta el ID de la suscripción.",
+            "Falta el ID de la suscripción."
+
         });
+
     }
 
-    // ========================================================
-    // CONSULTAR MERCADO PAGO
-    // ========================================================
 
     const data =
       await obtenerSuscripcion(
         id
       );
+
 
     const status =
       normalizarTexto(
@@ -679,11 +993,13 @@ export async function obtenerEstadoSuscripcion(
       )
         .toLowerCase();
 
+
     const externalReference =
       normalizarTexto(
         data
           ?.external_reference
       );
+
 
     // ========================================================
     // ACTUALIZAR ESTADO INTERNO
@@ -692,8 +1008,11 @@ export async function obtenerEstadoSuscripcion(
     if (
       externalReference
     ) {
+
       try {
+
         await actualizarEstadoMercadoPago({
+
           externalReference,
 
           preapprovalId:
@@ -702,72 +1021,109 @@ export async function obtenerEstadoSuscripcion(
 
           status:
             status ||
-            "unknown",
+            "unknown"
+
         });
+
+
       } catch (
         updateError
       ) {
+
         console.error(
           "⚠️ No se pudo actualizar estado interno:",
           updateError
         );
+
       }
+
     }
 
+
     // ========================================================
-    // ACTIVAR MIRRORSOUL SI ESTÁ AUTORIZADA
+    // ACTIVAR MIRRORSOUL
     // ========================================================
 
     if (
       status ===
         "authorized" &&
+
       externalReference
     ) {
+
       try {
+
         const activacion =
           await activarContratacionAutorizada({
+
             externalReference,
 
             preapprovalId:
               data.id ||
-              id,
+              id
+
           });
 
-        data.activacion_mirrorsoul = {
-          ok: true,
 
-          ya_activada: Boolean(activacion.ya_activada),
+        data.activacion_mirrorsoul =
+          {
 
-          id_organizacion: activacion.id_organizacion,
+            ok:
+              true,
 
-          id_suscripcion: activacion.id_suscripcion,
+            ya_activada:
+              Boolean(
+                activacion
+                  .ya_activada
+              ),
 
-          id_usuario_admin: activacion.id_usuario_admin,
+            id_organizacion:
+              activacion
+                .id_organizacion,
 
-          correo_admin: activacion.correo_admin || null,
+            id_suscripcion:
+              activacion
+                .id_suscripcion,
 
-          requiere_configurar_password: Boolean(
-            activacion.requiere_configurar_password
-          ),
+            id_usuario_admin:
+              activacion
+                .id_usuario_admin,
 
-          token_generado: Boolean(activacion.token_generado),
+            correo_admin:
+              activacion
+                .correo_admin ||
+              null,
 
-          // <-- AGREGAR ESTAS 3 LÍNEAS:
-          correo_enviado: Boolean(activacion.correo_enviado),
-          correo_aceptado_smtp: Boolean(activacion.correo_aceptado_smtp),
-          error_correo: activacion.error_correo || null,
+            requiere_configurar_password:
+              Boolean(
+                activacion
+                  .requiere_configurar_password
+              ),
 
-          plan: activacion.plan || null,
-        };
+            token_generado:
+              Boolean(
+                activacion
+                  .token_generado
+              ),
+
+            plan:
+              activacion
+                .plan ||
+              null
+
+          };
+
 
         if (
           process.env
             .NODE_ENV !==
           "production"
         ) {
+
           console.log(
             "🔐 Estado acceso inicial:",
             {
+
               requiere_configurar_password:
                 Boolean(
                   activacion
@@ -778,49 +1134,72 @@ export async function obtenerEstadoSuscripcion(
                 Boolean(
                   activacion
                     .token_generado
-                ),
+                )
+
             }
           );
+
         }
+
+
       } catch (
         activationError
       ) {
+
         console.error(
           "❌ Mercado Pago autorizado pero falló activación MirrorSoul:",
           activationError
         );
 
+
         data.activacion_mirrorsoul =
           {
-            ok: false,
+
+            ok:
+              false,
 
             message:
               activationError
                 .message ||
-              "No se pudo activar MirrorSoul.",
+              "No se pudo activar MirrorSoul."
+
           };
+
       }
+
     }
 
+
     return res.json({
-      ok: true,
+
+      ok:
+        true,
 
       suscripcion:
-        data,
+        data
+
     });
-  } catch (error) {
+
+
+  } catch (
+    error
+  ) {
+
     console.error(
       "❌ Error consultando suscripción:",
       error
     );
 
+
     return res
       .status(
         error.status ||
-          500
+        500
       )
       .json({
-        ok: false,
+
+        ok:
+          false,
 
         message:
           error.message ||
@@ -828,10 +1207,14 @@ export async function obtenerEstadoSuscripcion(
 
         details:
           error.details ||
-          undefined,
+          undefined
+
       });
+
   }
+
 }
+
 
 // ============================================================
 // GET /api/pagos/contratacion/:externalReference
@@ -841,48 +1224,72 @@ export async function obtenerEstadoContratacion(
   req,
   res
 ) {
+
   try {
+
     const externalReference =
       normalizarTexto(
         req.params
           .externalReference
       );
 
+
     if (
       !externalReference
     ) {
+
       return res
-        .status(400)
+        .status(
+          400
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Referencia inválida.",
+            "Referencia inválida."
+
         });
+
     }
+
 
     const contratacion =
       await obtenerContratacionPorReferencia(
         externalReference
       );
 
+
     if (
       !contratacion
     ) {
+
       return res
-        .status(404)
+        .status(
+          404
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Contratación no encontrada",
+            "Contratación no encontrada"
+
         });
+
     }
 
+
     return res.json({
-      ok: true,
+
+      ok:
+        true,
+
 
       contratacion: {
+
         id_contratacion:
           contratacion
             .id_contratacion,
@@ -975,29 +1382,623 @@ export async function obtenerEstadoContratacion(
 
         actualizado_en:
           contratacion
-            .actualizado_en,
-      },
+            .actualizado_en
+
+      }
+
     });
-  } catch (error) {
+
+
+  } catch (
+    error
+  ) {
+
     console.error(
       "❌ Error consultando contratación:",
       error
     );
 
+
     return res
       .status(
         error.status ||
-          500
+        500
       )
       .json({
-        ok: false,
+
+        ok:
+          false,
 
         message:
           error.message ||
-          "No se pudo consultar la contratación",
+          "No se pudo consultar la contratación"
+
       });
+
   }
+
 }
+
+
+// ============================================================
+// AUXILIAR
+// PROCESAR PAGO DE RECARGA IA
+//
+// SOLO SE LLAMA CUANDO:
+// external_reference comienza con MSIA-
+// ============================================================
+
+async function procesarPagoRecargaIA(
+  pago
+) {
+
+  const paymentId =
+    normalizarTexto(
+      pago?.id
+    );
+
+
+  const status =
+    normalizarTexto(
+      pago?.status
+    )
+      .toLowerCase();
+
+
+  const externalReference =
+    normalizarTexto(
+      pago?.external_reference
+    );
+
+
+  const moneda =
+    normalizarTexto(
+      pago?.currency_id
+    )
+      .toUpperCase();
+
+
+  const montoPagado =
+    Number(
+      pago?.transaction_amount ||
+      0
+    );
+
+
+  // ==========================================================
+  // VALIDAR REFERENCIA
+  // ==========================================================
+
+  if (
+    !externalReference ||
+    !externalReference.startsWith(
+      "MSIA-"
+    )
+  ) {
+
+    return {
+
+      procesado:
+        false,
+
+      motivo:
+        "NO_ES_RECARGA_IA"
+
+    };
+
+  }
+
+
+  // ==========================================================
+  // BUSCAR RECARGA
+  // ==========================================================
+
+  const [rows] =
+    await pool.query(
+      `
+        SELECT
+
+          id_recarga,
+
+          id_organizacion,
+
+          id_usuario_compra,
+
+          tokens_comprados,
+
+          tokens_disponibles,
+
+          licencias_distribuidas,
+
+          tokens_por_usuario,
+
+          tipo_distribucion,
+
+          monto_mxn,
+
+          estado,
+
+          proveedor_pago,
+
+          referencia_pago,
+
+          origen,
+
+          fecha_compra,
+
+          fecha_activacion
+
+        FROM recargas_ia
+
+        WHERE
+          referencia_pago = ?
+
+        LIMIT 1
+      `,
+      [
+        externalReference
+      ]
+    );
+
+
+  if (
+    !rows.length
+  ) {
+
+    console.warn(
+      "⚠️ Pago Mercado Pago sin recarga correspondiente:",
+      {
+
+        payment_id:
+          paymentId,
+
+        external_reference:
+          externalReference
+
+      }
+    );
+
+
+    return {
+
+      procesado:
+        false,
+
+      motivo:
+        "RECARGA_NO_ENCONTRADA"
+
+    };
+
+  }
+
+
+  const recarga =
+    rows[0];
+
+
+  // ==========================================================
+  // IDEMPOTENCIA
+  //
+  // Si ya se activó anteriormente, NO vuelve a acreditar.
+  // ==========================================================
+
+  if (
+    String(
+      recarga.estado ||
+      ""
+    )
+      .trim()
+      .toLowerCase() ===
+    "activa"
+  ) {
+
+    console.log(
+      "ℹ️ Recarga IA ya estaba activa:",
+      {
+
+        id_recarga:
+          recarga.id_recarga,
+
+        payment_id:
+          paymentId
+
+      }
+    );
+
+
+    return {
+
+      procesado:
+        true,
+
+      ya_activa:
+        true,
+
+      id_recarga:
+        recarga.id_recarga
+
+    };
+
+  }
+
+
+  // ==========================================================
+  // VALIDAR MONEDA
+  // ==========================================================
+
+  if (
+    moneda !==
+    "MXN"
+  ) {
+
+    console.error(
+      "❌ Moneda incorrecta en recarga IA:",
+      {
+
+        id_recarga:
+          recarga.id_recarga,
+
+        moneda,
+
+        esperada:
+          "MXN"
+
+      }
+    );
+
+
+    return {
+
+      procesado:
+        false,
+
+      motivo:
+        "MONEDA_INVALIDA"
+
+    };
+
+  }
+
+
+  // ==========================================================
+  // VALIDAR MONTO
+  // ==========================================================
+
+  const montoEsperado =
+    Number(
+      recarga.monto_mxn ||
+      0
+    );
+
+
+  const diferencia =
+    Math.abs(
+      montoEsperado -
+      montoPagado
+    );
+
+
+  if (
+    diferencia >
+    0.01
+  ) {
+
+    console.error(
+      "❌ Monto incorrecto en recarga IA:",
+      {
+
+        id_recarga:
+          recarga.id_recarga,
+
+        monto_esperado:
+          montoEsperado,
+
+        monto_pagado:
+          montoPagado
+
+      }
+    );
+
+
+    return {
+
+      procesado:
+        false,
+
+      motivo:
+        "MONTO_INVALIDO"
+
+    };
+
+  }
+
+
+  // ==========================================================
+  // PAGO APROBADO
+  // ==========================================================
+
+  if (
+    status ===
+    "approved"
+  ) {
+
+    const activacion =
+      await activarRecargaIA({
+
+        idRecarga:
+          recarga.id_recarga,
+
+        referenciaPago:
+          externalReference
+
+      });
+
+
+    if (
+      Number(
+        activacion
+          ?.afectados ||
+        0
+      ) >
+      0
+    ) {
+
+      console.log(
+        "✅ RECARGA IA ACTIVADA:",
+        {
+
+          id_recarga:
+            recarga.id_recarga,
+
+          id_organizacion:
+            recarga.id_organizacion,
+
+          id_usuario:
+            recarga.id_usuario_compra,
+
+          tokens_comprados:
+            recarga.tokens_comprados,
+
+          tokens_por_usuario:
+            recarga.tokens_por_usuario,
+
+          payment_id:
+            paymentId,
+
+          monto:
+            montoPagado,
+
+          moneda
+
+        }
+      );
+
+
+      return {
+
+        procesado:
+          true,
+
+        activada:
+          true,
+
+        id_recarga:
+          recarga.id_recarga
+
+      };
+
+    }
+
+
+    // ========================================================
+    // PUEDE HABER LLEGADO WEBHOOK REPETIDO
+    // ========================================================
+
+    const [verificacion] =
+      await pool.query(
+        `
+          SELECT
+            estado
+
+          FROM recargas_ia
+
+          WHERE
+            id_recarga = ?
+
+          LIMIT 1
+        `,
+        [
+          recarga.id_recarga
+        ]
+      );
+
+
+    const estadoActual =
+      String(
+        verificacion?.[0]
+          ?.estado ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+
+    if (
+      estadoActual ===
+      "activa"
+    ) {
+
+      return {
+
+        procesado:
+          true,
+
+        ya_activa:
+          true,
+
+        id_recarga:
+          recarga.id_recarga
+
+      };
+
+    }
+
+
+    throw new Error(
+      "Mercado Pago aprobó la recarga, pero no fue posible activarla."
+    );
+
+  }
+
+
+  // ==========================================================
+  // PAGO PENDIENTE
+  // ==========================================================
+
+  if (
+    [
+      "pending",
+      "in_process",
+      "in_mediation"
+    ].includes(
+      status
+    )
+  ) {
+
+    console.log(
+      "⏳ RECARGA IA PENDIENTE DE PAGO:",
+      {
+
+        id_recarga:
+          recarga.id_recarga,
+
+        payment_id:
+          paymentId,
+
+        status
+
+      }
+    );
+
+
+    return {
+
+      procesado:
+        true,
+
+      pendiente:
+        true,
+
+      id_recarga:
+        recarga.id_recarga
+
+    };
+
+  }
+
+
+  // ==========================================================
+  // PAGO RECHAZADO / CANCELADO / DEVUELTO
+  // ==========================================================
+
+  if (
+    [
+      "rejected",
+      "cancelled",
+      "refunded",
+      "charged_back"
+    ].includes(
+      status
+    )
+  ) {
+
+    await pool.query(
+      `
+        UPDATE recargas_ia
+
+        SET
+
+          estado = 'cancelada',
+
+          tokens_disponibles = 0
+
+        WHERE
+          id_recarga = ?
+
+          AND estado = 'pendiente'
+      `,
+      [
+        recarga.id_recarga
+      ]
+    );
+
+
+    console.log(
+      "❌ RECARGA IA CANCELADA:",
+      {
+
+        id_recarga:
+          recarga.id_recarga,
+
+        payment_id:
+          paymentId,
+
+        status
+
+      }
+    );
+
+
+    return {
+
+      procesado:
+        true,
+
+      cancelada:
+        true,
+
+      id_recarga:
+        recarga.id_recarga
+
+    };
+
+  }
+
+
+  // ==========================================================
+  // ESTADO DESCONOCIDO
+  // ==========================================================
+
+  console.log(
+    "ℹ️ Estado Mercado Pago sin acción para recarga:",
+    {
+
+      id_recarga:
+        recarga.id_recarga,
+
+      payment_id:
+        paymentId,
+
+      status
+
+    }
+  );
+
+
+  return {
+
+    procesado:
+      true,
+
+    sin_accion:
+      true,
+
+    status
+
+  };
+
+}
+
 
 // ============================================================
 // POST /api/pagos/webhook
@@ -1007,27 +2008,35 @@ export async function webhookMercadoPago(
   req,
   res
 ) {
+
   try {
+
     const xSignature =
       req.headers[
         "x-signature"
       ];
+
 
     const xRequestId =
       req.headers[
         "x-request-id"
       ];
 
+
     const dataId =
       req.query[
         "data.id"
       ] ||
+
       req.query
         .data_id ||
+
       req.body
         ?.data
         ?.id ||
+
       null;
+
 
     // ========================================================
     // VALIDAR FIRMA DEL WEBHOOK
@@ -1035,59 +2044,90 @@ export async function webhookMercadoPago(
 
     const firmaValida =
       validarWebhook({
+
         xSignature,
 
         xRequestId,
 
         dataId:
           dataId
+
             ? String(
                 dataId
               )
-            : null,
+
+            : null
+
       });
+
 
     if (
       !firmaValida
     ) {
+
       console.warn(
         "⚠️ Webhook Mercado Pago con firma inválida"
       );
 
+
       return res
-        .status(401)
+        .status(
+          401
+        )
         .json({
-          ok: false,
+
+          ok:
+            false
+
         });
+
     }
+
 
     // ========================================================
     // RESPONDER A MERCADO PAGO
+    //
+    // Respondemos rápido.
+    // Después seguimos procesando.
     // ========================================================
 
     res
-      .status(200)
+      .status(
+        200
+      )
       .json({
-        ok: true,
+
+        ok:
+          true
+
       });
 
+
     const type =
-      req.body?.type ||
-      req.query?.type ||
+      req.body
+        ?.type ||
+
+      req.query
+        ?.type ||
+
       "";
+
 
     console.log(
       "🔔 Webhook Mercado Pago:",
       {
+
         type,
 
         dataId,
 
         action:
           req.body
-            ?.action,
+            ?.action
+
       }
     );
+
 
     // ========================================================
     // EVENTO DE SUSCRIPCIÓN
@@ -1096,12 +2136,15 @@ export async function webhookMercadoPago(
     if (
       type ===
         "subscription_preapproval" &&
+
       dataId
     ) {
+
       const suscripcion =
         await obtenerSuscripcion(
           dataId
         );
+
 
       const status =
         normalizarTexto(
@@ -1110,15 +2153,18 @@ export async function webhookMercadoPago(
         )
           .toLowerCase();
 
+
       const externalReference =
         normalizarTexto(
           suscripcion
             ?.external_reference
         );
 
+
       console.log(
         "📌 Estado suscripción:",
         {
+
           id:
             suscripcion.id,
 
@@ -1129,9 +2175,11 @@ export async function webhookMercadoPago(
 
           payer_email:
             suscripcion
-              .payer_email,
+              .payer_email
+
         }
       );
+
 
       // ======================================================
       // ACTUALIZAR CONTRATACIÓN
@@ -1140,7 +2188,9 @@ export async function webhookMercadoPago(
       if (
         externalReference
       ) {
+
         await actualizarEstadoMercadoPago({
+
           externalReference,
 
           preapprovalId:
@@ -1148,9 +2198,12 @@ export async function webhookMercadoPago(
 
           status:
             status ||
-            "unknown",
+            "unknown"
+
         });
+
       }
+
 
       // ======================================================
       // ACTIVAR CONTRATACIÓN
@@ -1159,19 +2212,25 @@ export async function webhookMercadoPago(
       if (
         status ===
           "authorized" &&
+
         externalReference
       ) {
+
         const activacion =
           await activarContratacionAutorizada({
+
             externalReference,
 
             preapprovalId:
-              suscripcion.id,
+              suscripcion.id
+
           });
+
 
         console.log(
           "✅ MirrorSoul activado:",
           {
+
             id_organizacion:
               activacion
                 .id_organizacion,
@@ -1198,18 +2257,22 @@ export async function webhookMercadoPago(
               Boolean(
                 activacion
                   .token_generado
-              ),
+              )
+
           }
         );
+
 
         if (
           process.env
             .NODE_ENV !==
           "production"
         ) {
+
           console.log(
             "🔐 Estado acceso inicial:",
             {
+
               requiere_configurar_password:
                 Boolean(
                   activacion
@@ -1220,32 +2283,57 @@ export async function webhookMercadoPago(
                 Boolean(
                   activacion
                     .token_generado
-                ),
+                )
+
             }
           );
+
         }
+
       }
 
+
       return;
+
     }
+
 
     // ========================================================
     // EVENTO DE PAGO
+    //
+    // Aquí entran las RECARGAS IA.
     // ========================================================
 
     if (
       type ===
         "payment" &&
+
       dataId
     ) {
+
+      // ======================================================
+      // CONSULTAR EL PAGO DIRECTAMENTE EN MERCADO PAGO
+      //
+      // Nunca confiamos solamente en lo recibido por webhook.
+      // ======================================================
+
       const pago =
         await obtenerPago(
           dataId
         );
 
+
+      const externalReference =
+        normalizarTexto(
+          pago
+            ?.external_reference
+        );
+
+
       console.log(
         "💳 Estado pago:",
         {
+
           id:
             pago.id,
 
@@ -1257,28 +2345,93 @@ export async function webhookMercadoPago(
               .status_detail,
 
           external_reference:
+            externalReference,
+
+          transaction_amount:
             pago
-              .external_reference,
+              .transaction_amount,
+
+          currency_id:
+            pago
+              .currency_id
+
         }
       );
+
+
+      // ======================================================
+      // RECARGA IA
+      //
+      // Referencias:
+      //
+      // MSIA-{organizacion}-{usuario}-{timestamp}
+      // ======================================================
+
+      if (
+        externalReference
+          .startsWith(
+            "MSIA-"
+          )
+      ) {
+
+        const resultadoRecarga =
+          await procesarPagoRecargaIA(
+            pago
+          );
+
+
+        console.log(
+          "🤖 Resultado pago recarga IA:",
+          resultadoRecarga
+        );
+
+
+        return;
+
+      }
+
+
+      // ======================================================
+      // OTROS PAGOS
+      //
+      // Por ahora no hacemos nada adicional.
+      // ======================================================
+
+      return;
+
     }
-  } catch (error) {
+
+
+  } catch (
+    error
+  ) {
+
     console.error(
       "❌ Error procesando webhook Mercado Pago:",
       error
     );
 
+
     if (
       !res.headersSent
     ) {
+
       return res
-        .status(500)
+        .status(
+          500
+        )
         .json({
-          ok: false,
+
+          ok:
+            false,
 
           message:
-            "Error procesando webhook",
+            "Error procesando webhook"
+
         });
+
     }
+
   }
+
 }

@@ -142,6 +142,8 @@ import {
 
 import PagoExitoso from "./views/public/PagoExitoso.jsx";
 import CrearPassword from "./views/public/CrearPassword.jsx";
+import RecargaIAResultado from "./views/public/RecargaIAResultado.jsx";
+
 // ==================================================
 // NAVEGACIÓN CENTRAL DEL SISTEMA
 // Cambia la vista interna y después navega a /sistema.
@@ -1590,6 +1592,10 @@ const MainApp = () => {
         <Route
         path="/pago-exitoso"
         element={<PagoExitoso />}
+        />
+        <Route 
+        path="/recarga-ia-resultado" 
+        element={<RecargaIAResultado/>} 
         />
 
         <Route

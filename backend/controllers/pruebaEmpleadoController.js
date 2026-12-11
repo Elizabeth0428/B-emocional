@@ -126,6 +126,78 @@ const obtenerContextoUsuario = async (
   };
 };
 
+
+// ==================================================
+// CONTEXTO PARA CONSUMO DE IA
+//
+// Las pruebas de empleado se contestan mediante un
+// enlace público, por lo que durante la finalización
+// puede no existir req.user.
+//
+// El consumo se asigna al usuario que habilitó la
+// evaluación (id_usuario_registro). Si ese usuario no
+// tiene id_organizacion directo, se hereda de su
+// administrador padre.
+// ==================================================
+
+const obtenerContextoConsumoIA = async (
+  idUsuarioRegistro,
+  connection = pool
+) => {
+  const idUsuario =
+    Number(idUsuarioRegistro) || null;
+
+  if (!idUsuario) {
+    return {
+      idUsuario: null,
+      idOrganizacion: null
+    };
+  }
+
+  const [rows] =
+    await connection.query(
+      `
+        SELECT
+          u.id_usuario,
+          COALESCE(
+            u.id_organizacion,
+            padre.id_organizacion
+          ) AS id_organizacion
+
+        FROM usuarios u
+
+        LEFT JOIN usuarios padre
+          ON padre.id_usuario =
+             u.id_admin_padre
+
+        WHERE
+          u.id_usuario = ?
+
+        LIMIT 1
+      `,
+      [idUsuario]
+    );
+
+  if (!rows.length) {
+    return {
+      idUsuario,
+      idOrganizacion: null
+    };
+  }
+
+  return {
+    idUsuario:
+      Number(
+        rows[0].id_usuario
+      ) || idUsuario,
+
+    idOrganizacion:
+      Number(
+        rows[0].id_organizacion
+      ) || null
+  };
+};
+
 const validarAccesoEmpleado = async (
   idEmpleado,
   user,
@@ -1699,7 +1771,8 @@ const esASQ =
         "asq-nimh"
     );
   };
-  // ==================================================
+
+// ==================================================
 // AUXILIAR: CALCULAR ASQ-NIMH
 //
 // REGLA:
@@ -1834,10 +1907,6 @@ const calcularASQEmpleado =
       }
     }
 
-    // ================================================
-    // TODAS 1-4 = NO
-    // ================================================
-
     if (
       !hayPositiva
     ) {
@@ -1884,10 +1953,6 @@ const calcularASQEmpleado =
       };
     }
 
-    // ================================================
-    // ALGUNA 1-4 = SÍ → P5 OBLIGATORIA
-    // ================================================
-
     if (
       !mapa.asq_05
     ) {
@@ -1901,10 +1966,6 @@ const calcularASQEmpleado =
         mapa.asq_05
           ?.valor_respuesta
       ) === 1;
-
-    // ================================================
-    // POSITIVO AGUDO
-    // ================================================
 
     if (
       pregunta5Positiva
@@ -1952,10 +2013,6 @@ const calcularASQEmpleado =
         }
       };
     }
-
-    // ================================================
-    // POSITIVO NO AGUDO
-    // ================================================
 
     return {
       puntajeTotal:
@@ -2620,7 +2677,8 @@ const calcularORVIS92Empleado =
     };
   };
 
-  // ==================================================
+
+// ==================================================
 // PRE-EVALUACIÓN IA
 // ==================================================
 
@@ -2700,11 +2758,32 @@ REGLAS DE EXTENSIÓN:
 - Si no existe interpretación configurada, dilo claramente y no inventes significado.
 `;
 
+      const contextoConsumoIA =
+        await obtenerContextoConsumoIA(
+          habilitacion
+            ?.id_usuario_registro
+        );
+
       const resultadoIA =
         await generarReporteIAConMeta(
           prompt,
           220,
-          systemPrompt
+          systemPrompt,
+          {
+            idUsuario:
+              contextoConsumoIA
+                .idUsuario,
+
+            idOrganizacion:
+              contextoConsumoIA
+                .idOrganizacion,
+
+            modulo:
+              "rh",
+
+            operacion:
+              "preevaluacion_prueba_empleado"
+          }
         );
 
       const texto =
@@ -2841,10 +2920,6 @@ export const finalizarPruebaEmpleado =
       await connection
         .beginTransaction();
 
-      // ==================================================
-      // TOTAL PREGUNTAS
-      // ==================================================
-
       const [totalPreguntasRows] =
         await connection.query(
           `
@@ -2883,10 +2958,6 @@ export const finalizarPruebaEmpleado =
           });
       }
 
-      // ==================================================
-      // TOTAL RESPUESTAS
-      // ==================================================
-
       const [totalRespuestasRows] =
         await connection.query(
           `
@@ -2910,9 +2981,6 @@ export const finalizarPruebaEmpleado =
             ?.total ||
           0
         );
-
-      // ASQ puede terminar con 4 respuestas.
-      // El propio calcularASQEmpleado valida el flujo.
 
       if (
         !esASQ(
@@ -2955,10 +3023,6 @@ export const finalizarPruebaEmpleado =
         buscarEvaluacion(
           habilitacion
         );
-
-      // ==================================================
-      // ASQ
-      // ==================================================
 
       if (
         esASQ(
@@ -3004,10 +3068,6 @@ export const finalizarPruebaEmpleado =
             ?.metadata ||
           null;
 
-      // ==================================================
-      // MOTOR DE EVALUACIONES
-      // ==================================================
-
       } else if (
         motorEvaluacion
       ) {
@@ -3052,10 +3112,6 @@ export const finalizarPruebaEmpleado =
             ?.metadata ||
           null;
 
-      // ==================================================
-      // IPIP
-      // ==================================================
-
       } else if (
         esIPIP50(
           habilitacion
@@ -3097,10 +3153,6 @@ export const finalizarPruebaEmpleado =
           resultadoIPIP
             .dimensiones;
 
-      // ==================================================
-      // ORVIS
-      // ==================================================
-
       } else if (
         esORVIS92(
           habilitacion
@@ -3141,10 +3193,6 @@ export const finalizarPruebaEmpleado =
         dimensiones =
           resultadoORVIS
             .dimensiones;
-
-      // ==================================================
-      // PRUEBA GENÉRICA
-      // ==================================================
 
       } else {
         const [puntajeRows] =
@@ -3189,10 +3237,6 @@ export const finalizarPruebaEmpleado =
         metadataEvaluacion =
           null;
       }
-
-      // ==================================================
-      // BUSCAR RESULTADO EXISTENTE
-      // ==================================================
 
       const [resultadoExistente] =
         await connection.query(
@@ -3305,10 +3349,6 @@ export const finalizarPruebaEmpleado =
             .insertId;
       }
 
-      // ==================================================
-      // COMPLETAR EVALUACIÓN
-      // ==================================================
-
       await connection.query(
         `
           UPDATE pruebas_empleados_habilitadas
@@ -3328,12 +3368,6 @@ export const finalizarPruebaEmpleado =
 
       await connection
         .commit();
-
-      // ==================================================
-      // IA
-      //
-      // ASQ NO USA IA PARA INTERPRETAR RIESGO.
-      // ==================================================
 
       let preevaluacionIA =
         null;
@@ -3461,7 +3495,8 @@ export const finalizarPruebaEmpleado =
     }
   };
 
-  // ==================================================
+
+// ==================================================
 // CANCELAR EVALUACIÓN
 // ==================================================
 

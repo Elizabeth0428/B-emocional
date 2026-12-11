@@ -204,6 +204,93 @@ const obtenerAccionNom035 = nivel => {
   );
 };
 
+
+// ==================================================
+// CONTEXTO PARA CONSUMO DE IA NOM-035
+// El consumo de IA se asigna al usuario que habilitó
+// la aplicación mediante id_usuario_registro.
+//
+// Si ese usuario no tiene organización directa,
+// se utiliza la organización de su administrador padre.
+// ==================================================
+
+const obtenerContextoConsumoIANom035 = async (
+  idUsuarioRegistro,
+  connection = pool
+) => {
+
+  const idUsuario =
+    Number(
+      idUsuarioRegistro
+    ) || null;
+
+
+  if (!idUsuario) {
+
+    return {
+      idUsuario: null,
+      idOrganizacion: null
+    };
+
+  }
+
+
+  const [rows] =
+    await connection.query(
+      `
+        SELECT
+
+          u.id_usuario,
+
+          COALESCE(
+            u.id_organizacion,
+            padre.id_organizacion
+          ) AS id_organizacion
+
+        FROM usuarios u
+
+        LEFT JOIN usuarios padre
+          ON padre.id_usuario =
+             u.id_admin_padre
+
+        WHERE
+          u.id_usuario = ?
+
+        LIMIT 1
+      `,
+      [
+        idUsuario
+      ]
+    );
+
+
+  if (!rows.length) {
+
+    return {
+      idUsuario,
+      idOrganizacion: null
+    };
+
+  }
+
+
+  return {
+
+    idUsuario:
+      Number(
+        rows[0]
+          .id_usuario
+      ) || idUsuario,
+
+    idOrganizacion:
+      Number(
+        rows[0]
+          .id_organizacion
+      ) || null
+
+  };
+
+};
 // ==================================================
 // AUXILIAR: PRE-EVALUACIÓN IA NOM-035
 //
@@ -327,13 +414,36 @@ REGLAS DE EXTENSIÓN:
 - No uses más de tres apartados.
 `;
 
-      const resultadoIA =
-        await generarReporteIAConMeta(
-          prompt,
-          220,
-          systemPrompt
-        );
+      const contextoConsumoIA =
+  await obtenerContextoConsumoIANom035(
+    aplicacion
+      ?.id_usuario_registro
+  );
 
+
+const resultadoIA =
+  await generarReporteIAConMeta(
+    prompt,
+    220,
+    systemPrompt,
+    {
+
+      idUsuario:
+        contextoConsumoIA
+          .idUsuario,
+
+      idOrganizacion:
+        contextoConsumoIA
+          .idOrganizacion,
+
+      modulo:
+        "rh",
+
+      operacion:
+        "preevaluacion_nom035"
+
+    }
+  );
       const texto =
         resultadoIA?.texto
           ? String(
@@ -550,11 +660,6 @@ const validarAccesoEmpleado = async (
       user,
       connection
     );
-
-  console.log(
-    "🔐 USUARIO NOM-035:",
-    contexto
-  );
 
   if (!contexto.idUsuario) {
     return {

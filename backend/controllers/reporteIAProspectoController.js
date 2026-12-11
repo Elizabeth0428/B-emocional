@@ -1218,7 +1218,23 @@ nunca más de 12 líneas y nunca más de 160 palabras.
         await generarReporteIAConMeta(
           prompt,
           700,
-          systemPrompt
+          systemPrompt,
+          {
+            idOrganizacion:
+              acceso.contexto?.idOrganizacion ||
+              null,
+
+            idUsuario:
+              acceso.contexto?.idUsuario ||
+              req.user?.id_usuario ||
+              null,
+
+            modulo:
+              "rh",
+
+            operacion:
+              "preanalisis_prospecto"
+          }
         );
 
 

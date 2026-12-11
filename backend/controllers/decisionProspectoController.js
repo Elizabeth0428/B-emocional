@@ -419,6 +419,132 @@ const obtenerArchivosParaEliminar = async (
 
 
 // ==================================================
+// AUXILIAR: LIBERAR ALMACENAMIENTO DE ARCHIVOS
+//
+// Marca como inactivos en almacenamiento_archivos
+// únicamente los archivos que realmente se eliminarán.
+//
+// CONTRATADO:
+// - libera grabaciones de entrevistas.
+// - conserva documentos porque pasan al expediente
+//   del empleado y siguen ocupando almacenamiento.
+//
+// NO CONTRATADO:
+// - libera grabaciones y documentos temporales.
+//
+// Se ejecuta DENTRO de la transacción.
+// ==================================================
+
+const liberarAlmacenamientoArchivos = async (
+  rutas = [],
+  connection
+) => {
+
+  const rutasValidas = [
+    ...new Set(
+      (rutas || [])
+        .map(
+          ruta =>
+            String(
+              ruta || ""
+            ).trim()
+        )
+        .filter(Boolean)
+    )
+  ];
+
+  if (
+    !rutasValidas.length
+  ) {
+    return {
+      archivos_liberados: 0,
+      bytes_liberados: 0,
+      mb_liberados: 0
+    };
+  }
+
+  const placeholders =
+    rutasValidas
+      .map(
+        () => "?"
+      )
+      .join(", ");
+
+  const [totales] =
+    await connection.query(
+      `
+        SELECT
+          COUNT(*) AS archivos_liberados,
+          COALESCE(
+            SUM(tamano_bytes),
+            0
+          ) AS bytes_liberados
+        FROM almacenamiento_archivos
+        WHERE activo = 1
+          AND ruta_archivo IN (${placeholders})
+      `,
+      rutasValidas
+    );
+
+  const archivosLiberados =
+    Number(
+      totales?.[0]
+        ?.archivos_liberados ||
+      0
+    );
+
+  const bytesLiberados =
+    Number(
+      totales?.[0]
+        ?.bytes_liberados ||
+      0
+    );
+
+  await connection.query(
+    `
+      UPDATE almacenamiento_archivos
+      SET
+        activo = 0,
+        eliminado_en = NOW()
+      WHERE activo = 1
+        AND ruta_archivo IN (${placeholders})
+    `,
+    rutasValidas
+  );
+
+  const mbLiberados =
+    Number(
+      (
+        bytesLiberados /
+        1024 /
+        1024
+      ).toFixed(2)
+    );
+
+  console.log(
+    "🧹 Almacenamiento RH liberado:",
+    {
+      archivos_liberados:
+        archivosLiberados,
+      bytes_liberados:
+        bytesLiberados,
+      mb_liberados:
+        mbLiberados
+    }
+  );
+
+  return {
+    archivos_liberados:
+      archivosLiberados,
+    bytes_liberados:
+      bytesLiberados,
+    mb_liberados:
+      mbLiberados
+  };
+};
+
+
+// ==================================================
 // AUXILIAR: ELIMINAR ARCHIVOS FÍSICOS
 //
 // Se ejecuta DESPUÉS del COMMIT.
@@ -1049,6 +1175,12 @@ export const registrarDecisionProspecto =
           ]
         );
 
+        const almacenamientoLiberado =
+          await liberarAlmacenamientoArchivos(
+            archivosParaEliminar,
+            connection
+          );
+
         await limpiarProcesoProspecto(
           idProspecto,
           connection
@@ -1080,6 +1212,9 @@ export const registrarDecisionProspecto =
 
             observaciones,
           },
+
+          almacenamiento_liberado:
+            almacenamientoLiberado,
 
           empleado:
             null,
@@ -1339,6 +1474,12 @@ export const registrarDecisionProspecto =
           ]
         );
 
+      const almacenamientoLiberado =
+        await liberarAlmacenamientoArchivos(
+          archivosParaEliminar,
+          connection
+        );
+
       await limpiarProcesoProspecto(
         idProspecto,
         connection
@@ -1396,6 +1537,9 @@ export const registrarDecisionProspecto =
 
           observaciones,
         },
+
+        almacenamiento_liberado:
+          almacenamientoLiberado,
 
         empleado:
           empleados[0] ||
