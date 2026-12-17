@@ -2065,9 +2065,14 @@ export async function webhookMercadoPago(
       !firmaValida
     ) {
 
-      console.warn(
-        "⚠️ Webhook Mercado Pago con firma inválida"
-      );
+      console.warn("⚠️ Webhook Mercado Pago con firma inválida", {
+  hasSignature: Boolean(req.headers["x-signature"]),
+  hasRequestId: Boolean(req.headers["x-request-id"]),
+  queryKeys: Object.keys(req.query || {}),
+  topic: req.query?.topic || null,
+  type: req.query?.type || req.body?.type || null,
+  action: req.body?.action || null
+});
 
 
       return res
@@ -2323,6 +2328,7 @@ export async function webhookMercadoPago(
         );
 
 
+
       const externalReference =
         normalizarTexto(
           pago
@@ -2402,10 +2408,29 @@ export async function webhookMercadoPago(
     }
 
 
-  } catch (
-    error
+  } catch (error) {
+  const mensajeError = String(error?.message || "");
+  if (
+    error?.status === 404 ||
+    mensajeError.toLowerCase().includes("payment not found")
   ) {
+    const idPagoIgnorado =
+      req.body?.data?.id ||
+      req.query?.["data.id"] ||
+      req.query?.id ||
+      null;
+    console.warn(
+      "⚠️ Pago no encontrado en Mercado Pago (posible prueba del panel):",
+      idPagoIgnorado
+    );
+    return res.status(200).json({
+      received: true,
+      ignored: true,
+      reason: "payment_not_found"
+    });
+  }
 
+    
     console.error(
       "❌ Error procesando webhook Mercado Pago:",
       error

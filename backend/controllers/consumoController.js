@@ -1382,12 +1382,10 @@ export async function crearPagoRecargaUsuario(
         // ==============================================
 
         checkout_url:
-          modoPrueba && preferencia.sandbox_init_point
-            ? preferencia.sandbox_init_point
-            : preferencia.init_point,
+          preferencia.init_point,
 
         modo_prueba:
-          modoPrueba, 
+          modoPrueba,
 
 
         // ==============================================
