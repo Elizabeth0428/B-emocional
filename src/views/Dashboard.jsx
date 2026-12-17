@@ -732,25 +732,11 @@ const Dashboard = ({ onNavigate }) => {
         }
 
 
-        /*
-          Mercado Pago puede devolver:
-
-          - sandbox_init_point durante pruebas
-          - init_point en producción
-
-          Preferimos sandbox_init_point si existe.
-        */
-
+        // El backend selecciona el enlace según el entorno configurado.
         const checkoutUrl =
-
-          data
-            ?.mercado_pago
-            ?.sandbox_init_point ||
-
-          data
-            ?.mercado_pago
-            ?.init_point ||
-
+          data?.mercado_pago?.checkout_url ||
+          data?.checkout_url ||
+          data?.mercado_pago?.init_point ||
           null;
 
 
@@ -3323,6 +3309,22 @@ const workflow =
                   }
                 />
 
+              <DashboardCard
+              icon="🎓"
+              title="Capacitación y Desarrollo"
+              description="Gestiona necesidades, cursos, dinámicas y evaluación del desarrollo del personal"
+              accent="purple"
+              help="Aquí puedes detectar necesidades de capacitación, evaluar directivos, asignar cursos o dinámicas y medir resultados."
+              onHelp={
+                setAyuda
+                }
+                onClick={() =>
+              onNavigate(
+              "capacitacionRH"
+                )
+                 }
+              />
+
                 <DashboardCard
                   icon="🔁"
                   title="Transferencias"
@@ -3337,6 +3339,8 @@ const workflow =
                 />
               </>
             )}
+           
+              
 
           {/* ==========================================
               ADMIN RH
@@ -3638,6 +3642,22 @@ const workflow =
                 onClick={() =>
                   navigate(
                     "/transferencias"
+                  )
+                }
+              />
+
+              <DashboardCard
+                icon="🎓"
+                title="Capacitación y Desarrollo"
+                description="Gestiona necesidades, cursos, dinámicas y evaluación del desarrollo del personal"
+                accent="purple"
+                help="Aquí puedes detectar necesidades de capacitación, evaluar directivos, asignar cursos o dinámicas y medir resultados."
+                onHelp={
+                  setAyuda
+                }
+                onClick={() =>
+                  onNavigate?.(
+                    "capacitacionRH"
                   )
                 }
               />

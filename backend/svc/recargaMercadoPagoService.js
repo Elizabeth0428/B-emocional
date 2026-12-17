@@ -451,6 +451,39 @@ export async function crearPreferenciaRecarga({
 
 
   // ==========================================================
+  // DIAGNÓSTICO DE URLS DE MERCADO PAGO
+  //
+  // Permite identificar errores relacionados con:
+  // - FRONTEND_URL
+  // - back_urls
+  // - auto_return
+  // - notification_url
+  //
+  // No muestra el Access Token.
+  // No modifica los datos de la preferencia.
+  // ==========================================================
+
+  console.log(
+    "🔎 URLS ENVIADAS A MERCADO PAGO:",
+    {
+
+      frontend_url:
+        process.env.FRONTEND_URL,
+
+      back_urls:
+        body.back_urls,
+
+      auto_return:
+        body.auto_return,
+
+      notification_url:
+        body.notification_url
+
+    }
+  );
+
+
+  // ==========================================================
   // CREAR PREFERENCIA
   // ==========================================================
 

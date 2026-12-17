@@ -5,31 +5,19 @@
 import pool from "../config/database.js";
 
 import {
-
   obtenerResumenConsumo,
-
   registrarRecargaIA,
-
   listarRecargasIA,
-
   obtenerSaldoIA
-
 } from "../svc/consumoService.js";
 
-
 import {
-
   obtenerPaquetesRecargaIA,
-
   buscarPaqueteRecargaIA
-
 } from "../config/recargasIA.js";
 
-
 import {
-
   crearPreferenciaRecarga
-
 } from "../svc/recargaMercadoPagoService.js";
 
 
@@ -38,80 +26,52 @@ import {
 // OBTENER CONTEXTO COMPLETO DEL USUARIO
 // ==================================================
 
-async function obtenerContextoUsuario(
-  idUsuario
-) {
+async function obtenerContextoUsuario(idUsuario) {
 
-  const [usuarios] =
-    await pool.query(
-      `
-        SELECT
+  const [usuarios] = await pool.query(
+    `
+      SELECT
+        u.id_usuario,
+        u.nombre,
+        u.correo,
+        u.rol,
+        u.area,
+        u.tipo_admin,
+        u.id_admin_padre,
 
-          u.id_usuario,
+        COALESCE(
+          u.id_organizacion,
+          padre.id_organizacion
+        ) AS id_organizacion,
 
-          u.nombre,
+        o.nombre AS organizacion_nombre,
+        o.tipo AS organizacion_tipo,
+        o.perfil_independiente,
+        o.estado AS organizacion_estado
 
-          u.correo,
+      FROM usuarios u
 
-          u.rol,
+      LEFT JOIN usuarios padre
+        ON padre.id_usuario = u.id_admin_padre
 
-          u.area,
-
-          u.tipo_admin,
-
-          u.id_admin_padre,
-
-          COALESCE(
-            u.id_organizacion,
-            padre.id_organizacion
-          )
-            AS id_organizacion,
-
-          o.nombre
-            AS organizacion_nombre,
-
-          o.tipo
-            AS organizacion_tipo,
-
-          o.perfil_independiente,
-
-          o.estado
-            AS organizacion_estado
-
-        FROM usuarios u
-
-        LEFT JOIN usuarios padre
-          ON padre.id_usuario =
-             u.id_admin_padre
-
-        LEFT JOIN organizaciones o
-          ON o.id_organizacion =
-             COALESCE(
-               u.id_organizacion,
-               padre.id_organizacion
-             )
-
-        WHERE
-          u.id_usuario = ?
-
-        LIMIT 1
-      `,
-      [
-        Number(
-          idUsuario
+      LEFT JOIN organizaciones o
+        ON o.id_organizacion = COALESCE(
+          u.id_organizacion,
+          padre.id_organizacion
         )
-      ]
-    );
 
+      WHERE u.id_usuario = ?
 
-  if (
-    !usuarios.length
-  ) {
+      LIMIT 1
+    `,
+    [Number(idUsuario)]
+  );
+
+  if (!usuarios.length) {
 
     return null;
 
   }
-
 
   return usuarios[0];
 
@@ -123,24 +83,17 @@ async function obtenerContextoUsuario(
 // OBTENER SOLO ORGANIZACIÓN DEL USUARIO
 // ==================================================
 
-async function obtenerOrganizacionUsuario(
-  idUsuario
-) {
+async function obtenerOrganizacionUsuario(idUsuario) {
 
-  const usuario =
-    await obtenerContextoUsuario(
-      idUsuario
-    );
+  const usuario = await obtenerContextoUsuario(
+    idUsuario
+  );
 
-
-  if (
-    !usuario
-  ) {
+  if (!usuario) {
 
     return null;
 
   }
-
 
   return Number(
     usuario.id_organizacion
@@ -167,28 +120,18 @@ export async function obtenerResumenConsumoUsuario(
     // ==================================================
 
     const idUsuario =
-      Number(
-        req.user?.id_usuario
-      ) || null;
+      Number(req.user?.id_usuario) || null;
 
+    if (!idUsuario) {
 
-    if (
-      !idUsuario
-    ) {
+      return res.status(401).json({
 
-      return res
-        .status(
-          401
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se pudo identificar al usuario."
 
-          message:
-            "No se pudo identificar al usuario."
-
-        });
+      });
 
     }
 
@@ -198,55 +141,34 @@ export async function obtenerResumenConsumoUsuario(
     // ==================================================
 
     const usuario =
-      await obtenerContextoUsuario(
-        idUsuario
-      );
+      await obtenerContextoUsuario(idUsuario);
 
+    if (!usuario) {
 
-    if (
-      !usuario
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "Usuario no encontrado."
 
-          message:
-            "Usuario no encontrado."
-
-        });
+      });
 
     }
 
-
     const idOrganizacion =
-      Number(
-        usuario.id_organizacion
-      ) || null;
+      Number(usuario.id_organizacion) || null;
 
+    if (!idOrganizacion) {
 
-    if (
-      !idOrganizacion
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "El usuario no tiene una organización asociada."
 
-          message:
-            "El usuario no tiene una organización asociada."
-
-        });
+      });
 
     }
 
@@ -255,97 +177,65 @@ export async function obtenerResumenConsumoUsuario(
     // SUSCRIPCIÓN ACTIVA
     // ==================================================
 
-    const [suscripciones] =
-      await pool.query(
-        `
-          SELECT
+    const [suscripciones] = await pool.query(
+      `
+        SELECT
 
-            s.id_suscripcion,
+          s.id_suscripcion,
+          s.id_organizacion,
+          s.id_plan,
+          s.estado,
+          s.fecha_inicio,
+          s.fecha_fin,
+          s.proxima_renovacion,
+          s.licencias_totales,
 
-            s.id_organizacion,
+          p.nombre AS plan_nombre,
+          p.codigo AS plan_codigo,
+          p.tipo AS plan_tipo,
+          p.tokens_ia_mensuales,
+          p.almacenamiento_mb
 
-            s.id_plan,
+        FROM suscripciones s
 
-            s.estado,
+        INNER JOIN planes p
+          ON p.id_plan = s.id_plan
 
-            s.fecha_inicio,
+        WHERE s.id_organizacion = ?
 
-            s.fecha_fin,
+          AND s.estado IN (
+            'activa',
+            'prueba'
+          )
 
-            s.proxima_renovacion,
+          AND p.activo = 1
 
-            s.licencias_totales,
+        ORDER BY
 
-            p.nombre
-              AS plan_nombre,
+          CASE
+            WHEN s.estado = 'activa' THEN 1
+            ELSE 2
+          END,
 
-            p.codigo
-              AS plan_codigo,
+          s.id_suscripcion DESC
 
-            p.tipo
-              AS plan_tipo,
+        LIMIT 1
+      `,
+      [idOrganizacion]
+    );
 
-            p.tokens_ia_mensuales,
+    if (!suscripciones.length) {
 
-            p.almacenamiento_mb
+      return res.status(404).json({
 
-          FROM suscripciones s
+        success: false,
 
-          INNER JOIN planes p
-            ON p.id_plan =
-               s.id_plan
+        message:
+          "No se encontró una suscripción activa."
 
-          WHERE
-            s.id_organizacion = ?
-
-            AND s.estado IN (
-              'activa',
-              'prueba'
-            )
-
-            AND p.activo = 1
-
-          ORDER BY
-
-            CASE
-
-              WHEN s.estado = 'activa'
-                THEN 1
-
-              ELSE 2
-
-            END,
-
-            s.id_suscripcion DESC
-
-          LIMIT 1
-        `,
-        [
-          idOrganizacion
-        ]
-      );
-
-
-    if (
-      !suscripciones.length
-    ) {
-
-      return res
-        .status(
-          404
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "No se encontró una suscripción activa."
-
-        });
+      });
 
     }
-
 
     const suscripcion =
       suscripciones[0];
@@ -371,20 +261,13 @@ export async function obtenerResumenConsumoUsuario(
 
     const limiteAlmacenamientoMb =
       Number(
-        suscripcion
-          .almacenamiento_mb ||
-        0
+        suscripcion.almacenamiento_mb || 0
       );
-
 
     const almacenamientoUsadoMb =
       Number(
-        consumo
-          ?.almacenamiento
-          ?.mb_usados ||
-        0
+        consumo?.almacenamiento?.mb_usados || 0
       );
-
 
     const almacenamientoDisponibleMb =
       Number(
@@ -395,27 +278,23 @@ export async function obtenerResumenConsumoUsuario(
 
           0
 
-        ).toFixed(
-          2
-        )
+        ).toFixed(2)
       );
-
 
     const almacenamientoPorcentaje =
       limiteAlmacenamientoMb > 0
 
         ? Number(
             Math.min(
+
               (
                 almacenamientoUsadoMb /
                 limiteAlmacenamientoMb
-              ) *
-              100,
+              ) * 100,
 
               100
-            ).toFixed(
-              1
-            )
+
+            ).toFixed(1)
           )
 
         : 0;
@@ -426,52 +305,43 @@ export async function obtenerResumenConsumoUsuario(
     // ==================================================
 
     const saldoIA =
-      consumo?.saldo_ia ||
-      {};
-
+      consumo?.saldo_ia || {};
 
     const tokensPlanOrganizacion =
       Number(
-        saldoIA
-          ?.tokens_plan_organizacion ??
-        suscripcion
-          ?.tokens_ia_mensuales ??
-        0
-      );
 
+        saldoIA?.tokens_plan_organizacion ??
+
+        suscripcion?.tokens_ia_mensuales ??
+
+        0
+
+      );
 
     const licenciasTotales =
       Math.max(
-        Number(
-          suscripcion
-            ?.licencias_totales ||
-          1
-        ),
-        1
-      );
 
+        Number(
+          suscripcion?.licencias_totales || 1
+        ),
+
+        1
+
+      );
 
     const tokensPlanMensuales =
       Number(
-        saldoIA
-          ?.tokens_plan_mensuales ||
-        0
+        saldoIA?.tokens_plan_mensuales || 0
       );
-
 
     const tokensPlanConsumidos =
       Number(
-        saldoIA
-          ?.tokens_plan_consumidos ||
-        0
+        saldoIA?.tokens_plan_consumidos || 0
       );
-
 
     const tokensPlanDisponibles =
       Number(
-        saldoIA
-          ?.tokens_plan_disponibles ||
-        0
+        saldoIA?.tokens_plan_disponibles || 0
       );
 
 
@@ -481,33 +351,22 @@ export async function obtenerResumenConsumoUsuario(
 
     const recargasActivas =
       Number(
-        saldoIA
-          ?.recargas_activas ||
-        0
+        saldoIA?.recargas_activas || 0
       );
-
 
     const tokensRecargaAsignados =
       Number(
-        saldoIA
-          ?.tokens_recarga_asignados ||
-        0
+        saldoIA?.tokens_recarga_asignados || 0
       );
-
 
     const tokensRecargaConsumidos =
       Number(
-        saldoIA
-          ?.tokens_recarga_consumidos ||
-        0
+        saldoIA?.tokens_recarga_consumidos || 0
       );
-
 
     const tokensRecargaDisponibles =
       Number(
-        saldoIA
-          ?.tokens_recarga_disponibles ||
-        0
+        saldoIA?.tokens_recarga_disponibles || 0
       );
 
 
@@ -517,20 +376,19 @@ export async function obtenerResumenConsumoUsuario(
 
     const tokensTotalDisponibles =
       Number(
-        saldoIA
-          ?.tokens_total_disponibles ||
+
+        saldoIA?.tokens_total_disponibles ||
+
         (
           tokensPlanDisponibles +
           tokensRecargaDisponibles
         )
-      );
 
+      );
 
     const iaPorcentaje =
       Number(
-        saldoIA
-          ?.porcentaje_plan_usado ||
-        0
+        saldoIA?.porcentaje_plan_usado || 0
       );
 
 
@@ -540,28 +398,17 @@ export async function obtenerResumenConsumoUsuario(
 
     const tokensConsumidosMes =
       Number(
-        consumo
-          ?.ia
-          ?.tokens_total ||
-        0
+        consumo?.ia?.tokens_total || 0
       );
-
 
     const tokensRecargaConsumidosMes =
       Number(
-        consumo
-          ?.ia
-          ?.tokens_recarga_consumidos ||
-        0
+        consumo?.ia?.tokens_recarga_consumidos || 0
       );
-
 
     const tokensSinSaldoMes =
       Number(
-        consumo
-          ?.ia
-          ?.tokens_sin_saldo ||
-        0
+        consumo?.ia?.tokens_sin_saldo || 0
       );
 
 
@@ -571,8 +418,7 @@ export async function obtenerResumenConsumoUsuario(
 
     return res.json({
 
-      success:
-        true,
+      success: true,
 
 
       usuario: {
@@ -643,10 +489,7 @@ export async function obtenerResumenConsumoUsuario(
 
         archivos:
           Number(
-            consumo
-              ?.almacenamiento
-              ?.archivos ||
-            0
+            consumo?.almacenamiento?.archivos || 0
           ),
 
         limite_mb:
@@ -668,10 +511,7 @@ export async function obtenerResumenConsumoUsuario(
 
         solicitudes_mes:
           Number(
-            consumo
-              ?.ia
-              ?.solicitudes ||
-            0
+            consumo?.ia?.solicitudes || 0
           ),
 
         tokens_consumidos_mes:
@@ -741,46 +581,38 @@ export async function obtenerResumenConsumoUsuario(
 
         costo_estimado_usd:
           Number(
-            consumo
-              ?.ia
-              ?.costo_estimado_usd ||
-            0
+            consumo?.ia?.costo_estimado_usd || 0
           )
 
       }
 
     });
 
-
   } catch (error) {
 
     console.error(
+
       "❌ Error obteniendo resumen de consumo:",
+
       error
+
     );
 
+    return res.status(500).json({
 
-    return res
-      .status(
-        500
-      )
-      .json({
+      success: false,
 
-        success:
-          false,
+      message:
+        "Error al obtener el consumo del plan.",
 
-        message:
-          "Error al obtener el consumo del plan.",
+      error:
+        process.env.NODE_ENV === "development"
 
-        error:
-          process.env.NODE_ENV ===
-          "development"
+          ? error.message
 
-            ? error.message
+          : undefined
 
-            : undefined
-
-      });
+    });
 
   }
 
@@ -801,79 +633,49 @@ export async function obtenerPaquetesRecargaUsuario(
   try {
 
     const idUsuario =
-      Number(
-        req.user?.id_usuario
-      ) || null;
+      Number(req.user?.id_usuario) || null;
 
+    if (!idUsuario) {
 
-    if (
-      !idUsuario
-    ) {
+      return res.status(401).json({
 
-      return res
-        .status(
-          401
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se pudo identificar al usuario."
 
-          message:
-            "No se pudo identificar al usuario."
-
-        });
+      });
 
     }
-
 
     const usuario =
-      await obtenerContextoUsuario(
-        idUsuario
-      );
+      await obtenerContextoUsuario(idUsuario);
 
+    if (!usuario) {
 
-    if (
-      !usuario
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "Usuario no encontrado."
 
-          message:
-            "Usuario no encontrado."
-
-        });
+      });
 
     }
 
+    if (!usuario.id_organizacion) {
 
-    if (
-      !usuario.id_organizacion
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se encontró la organización del usuario."
 
-          message:
-            "No se encontró la organización del usuario."
-
-        });
+      });
 
     }
-
 
     const paquetes =
       obtenerPaquetesRecargaIA({
@@ -886,11 +688,9 @@ export async function obtenerPaquetesRecargaUsuario(
 
       });
 
-
     return res.json({
 
-      success:
-        true,
+      success: true,
 
       tipo_organizacion:
         usuario.organizacion_tipo,
@@ -902,36 +702,31 @@ export async function obtenerPaquetesRecargaUsuario(
 
     });
 
-
   } catch (error) {
 
     console.error(
+
       "❌ Error consultando paquetes IA:",
+
       error
+
     );
 
+    return res.status(500).json({
 
-    return res
-      .status(
-        500
-      )
-      .json({
+      success: false,
 
-        success:
-          false,
+      message:
+        "Error al consultar los paquetes de recarga.",
 
-        message:
-          "Error al consultar los paquetes de recarga.",
+      error:
+        process.env.NODE_ENV === "development"
 
-        error:
-          process.env.NODE_ENV ===
-          "development"
+          ? error.message
 
-            ? error.message
+          : undefined
 
-            : undefined
-
-      });
+    });
 
   }
 
@@ -952,64 +747,43 @@ export async function listarRecargasUsuario(
   try {
 
     const idUsuario =
-      Number(
-        req.user?.id_usuario
-      ) || null;
+      Number(req.user?.id_usuario) || null;
 
+    if (!idUsuario) {
 
-    if (
-      !idUsuario
-    ) {
+      return res.status(401).json({
 
-      return res
-        .status(
-          401
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se pudo identificar al usuario."
 
-          message:
-            "No se pudo identificar al usuario."
-
-        });
+      });
 
     }
-
 
     const idOrganizacion =
       await obtenerOrganizacionUsuario(
         idUsuario
       );
 
+    if (!idOrganizacion) {
 
-    if (
-      !idOrganizacion
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se pudo identificar la organización."
 
-          message:
-            "No se pudo identificar la organización."
-
-        });
+      });
 
     }
-
 
     const recargas =
       await listarRecargasIA(
         idOrganizacion
       );
-
 
     const saldo =
       await obtenerSaldoIA(
@@ -1020,11 +794,9 @@ export async function listarRecargasUsuario(
 
       );
 
-
     return res.json({
 
-      success:
-        true,
+      success: true,
 
       id_organizacion:
         idOrganizacion,
@@ -1035,36 +807,31 @@ export async function listarRecargasUsuario(
 
     });
 
-
   } catch (error) {
 
     console.error(
+
       "❌ Error listando recargas IA:",
+
       error
+
     );
 
+    return res.status(500).json({
 
-    return res
-      .status(
-        500
-      )
-      .json({
+      success: false,
 
-        success:
-          false,
+      message:
+        "Error al consultar las recargas.",
 
-        message:
-          "Error al consultar las recargas.",
+      error:
+        process.env.NODE_ENV === "development"
 
-        error:
-          process.env.NODE_ENV ===
-          "development"
+          ? error.message
 
-            ? error.message
+          : undefined
 
-            : undefined
-
-      });
+    });
 
   }
 
@@ -1088,7 +855,7 @@ export async function listarRecargasUsuario(
 // 2. Valida el paquete en backend.
 // 3. Crea recarga PENDIENTE.
 // 4. Crea preferencia en Mercado Pago.
-// 5. Devuelve init_point.
+// 5. Devuelve checkout_url.
 // 6. Usuario paga.
 // 7. Webhook confirma.
 // 8. Solo entonces se activan los tokens.
@@ -1099,9 +866,7 @@ export async function crearPagoRecargaUsuario(
   res
 ) {
 
-  let idRecargaPendiente =
-    null;
-
+  let idRecargaPendiente = null;
 
   try {
 
@@ -1110,28 +875,18 @@ export async function crearPagoRecargaUsuario(
     // ==================================================
 
     const idUsuario =
-      Number(
-        req.user?.id_usuario
-      ) || null;
+      Number(req.user?.id_usuario) || null;
 
+    if (!idUsuario) {
 
-    if (
-      !idUsuario
-    ) {
+      return res.status(401).json({
 
-      return res
-        .status(
-          401
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se pudo identificar al usuario."
 
-          message:
-            "No se pudo identificar al usuario."
-
-        });
+      });
 
     }
 
@@ -1145,51 +900,32 @@ export async function crearPagoRecargaUsuario(
         idUsuario
       );
 
+    if (!usuario) {
 
-    if (
-      !usuario
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "Usuario no encontrado."
 
-          message:
-            "Usuario no encontrado."
-
-        });
+      });
 
     }
 
-
     const idOrganizacion =
-      Number(
-        usuario.id_organizacion
-      ) || null;
+      Number(usuario.id_organizacion) || null;
 
+    if (!idOrganizacion) {
 
-    if (
-      !idOrganizacion
-    ) {
+      return res.status(404).json({
 
-      return res
-        .status(
-          404
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "No se pudo identificar la organización."
 
-          message:
-            "No se pudo identificar la organización."
-
-        });
+      });
 
     }
 
@@ -1200,30 +936,21 @@ export async function crearPagoRecargaUsuario(
 
     const codigoPaquete =
       String(
-        req.body?.paquete ||
-        ""
+        req.body?.paquete || ""
       )
         .trim()
         .toUpperCase();
 
+    if (!codigoPaquete) {
 
-    if (
-      !codigoPaquete
-    ) {
+      return res.status(400).json({
 
-      return res
-        .status(
-          400
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "Debes seleccionar un paquete de recarga."
 
-          message:
-            "Debes seleccionar un paquete de recarga."
-
-        });
+      });
 
     }
 
@@ -1248,24 +975,16 @@ export async function crearPagoRecargaUsuario(
 
       });
 
+    if (!paquete) {
 
-    if (
-      !paquete
-    ) {
+      return res.status(400).json({
 
-      return res
-        .status(
-          400
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "El paquete seleccionado no está disponible para este tipo de cuenta."
 
-          message:
-            "El paquete seleccionado no está disponible para este tipo de cuenta."
-
-        });
+      });
 
     }
 
@@ -1274,20 +993,17 @@ export async function crearPagoRecargaUsuario(
     // REFERENCIA ÚNICA PARA MERCADO PAGO
     // ==================================================
 
-    const externalReference =
-      [
+    const externalReference = [
 
-        "MSIA",
+      "MSIA",
 
-        idOrganizacion,
+      idOrganizacion,
 
-        idUsuario,
+      idUsuario,
 
-        Date.now()
+      Date.now()
 
-      ].join(
-        "-"
-      );
+    ].join("-");
 
 
     // ==================================================
@@ -1324,33 +1040,23 @@ export async function crearPagoRecargaUsuario(
 
       });
 
+    if (!recarga?.ok) {
 
-    if (
-      !recarga?.ok
-    ) {
+      return res.status(400).json({
 
-      return res
-        .status(
-          400
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          recarga?.message ||
 
-          message:
-            recarga?.message ||
-            "No fue posible preparar la recarga."
+          "No fue posible preparar la recarga."
 
-        });
+      });
 
     }
 
-
     idRecargaPendiente =
-      Number(
-        recarga.id_recarga
-      ) || null;
+      Number(recarga.id_recarga) || null;
 
 
     // ==================================================
@@ -1359,14 +1065,14 @@ export async function crearPagoRecargaUsuario(
 
     const frontendUrl =
       String(
+
         process.env.FRONTEND_URL ||
+
         "http://localhost:5175"
+
       )
         .trim()
-        .replace(
-          /\/+$/,
-          ""
-        );
+        .replace(/\/+$/, "");
 
 
     // ==================================================
@@ -1384,21 +1090,17 @@ export async function crearPagoRecargaUsuario(
 
     const backendPublicUrl =
       String(
-        process.env.BACKEND_PUBLIC_URL ||
-        ""
+
+        process.env.BACKEND_PUBLIC_URL || ""
+
       )
         .trim()
-        .replace(
-          /\/+$/,
-          ""
-        );
-
+        .replace(/\/+$/, "");
 
     const notificationUrl =
       String(
 
-        process.env
-          .MERCADOPAGO_WEBHOOK_URL ||
+        process.env.MERCADOPAGO_WEBHOOK_URL ||
 
         (
           backendPublicUrl
@@ -1408,49 +1110,36 @@ export async function crearPagoRecargaUsuario(
             : ""
         )
 
-      )
-        .trim();
+      ).trim();
 
 
     // ==================================================
     // SIN WEBHOOK NO ACTIVAMOS PAGOS REALES
     // ==================================================
 
-    if (
-      !notificationUrl
-    ) {
+    if (!notificationUrl) {
 
       await pool.query(
         `
           UPDATE recargas_ia
 
-          SET
-            estado = 'cancelada'
+          SET estado = 'cancelada'
 
-          WHERE
-            id_recarga = ?
+          WHERE id_recarga = ?
 
             AND estado = 'pendiente'
         `,
-        [
-          idRecargaPendiente
-        ]
+        [idRecargaPendiente]
       );
 
+      return res.status(500).json({
 
-      return res
-        .status(
-          500
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "Falta configurar BACKEND_PUBLIC_URL o MERCADOPAGO_WEBHOOK_URL para recibir la confirmación de Mercado Pago."
 
-          message:
-            "Falta configurar BACKEND_PUBLIC_URL o MERCADOPAGO_WEBHOOK_URL para recibir la confirmación de Mercado Pago."
-
-        });
+      });
 
     }
 
@@ -1461,13 +1150,12 @@ export async function crearPagoRecargaUsuario(
 
     const modoPrueba =
       String(
-        process.env
-          .MERCADOPAGO_MODO_PRUEBA ||
-        ""
+
+        process.env.MERCADOPAGO_MODO_PRUEBA || ""
+
       )
         .trim()
-        .toLowerCase() ===
-      "true";
+        .toLowerCase() === "true";
 
 
     // ==================================================
@@ -1481,19 +1169,23 @@ export async function crearPagoRecargaUsuario(
     // ==================================================
 
     const payerEmail =
+
       modoPrueba
 
         ? String(
-            process.env
-              .MERCADOPAGO_PAYER_TEST_EMAIL ||
+
+            process.env.MERCADOPAGO_PAYER_TEST_EMAIL ||
+
             ""
+
           )
             .trim()
             .toLowerCase()
 
         : String(
-            usuario.correo ||
-            ""
+
+            usuario.correo || ""
+
           )
             .trim()
             .toLowerCase();
@@ -1503,42 +1195,29 @@ export async function crearPagoRecargaUsuario(
     // VALIDAR COMPRADOR DE PRUEBA
     // ==================================================
 
-    if (
-      modoPrueba &&
-      !payerEmail
-    ) {
+    if (modoPrueba && !payerEmail) {
 
       await pool.query(
         `
           UPDATE recargas_ia
 
-          SET
-            estado = 'cancelada'
+          SET estado = 'cancelada'
 
-          WHERE
-            id_recarga = ?
+          WHERE id_recarga = ?
 
             AND estado = 'pendiente'
         `,
-        [
-          idRecargaPendiente
-        ]
+        [idRecargaPendiente]
       );
 
+      return res.status(500).json({
 
-      return res
-        .status(
-          500
-        )
-        .json({
+        success: false,
 
-          success:
-            false,
+        message:
+          "Falta configurar MERCADOPAGO_PAYER_TEST_EMAIL para las pruebas."
 
-          message:
-            "Falta configurar MERCADOPAGO_PAYER_TEST_EMAIL para las pruebas."
-
-        });
+      });
 
     }
 
@@ -1565,8 +1244,7 @@ export async function crearPagoRecargaUsuario(
         externalReference,
 
         payerEmail:
-          payerEmail ||
-          null,
+          payerEmail || null,
 
         idUsuario,
 
@@ -1607,7 +1285,9 @@ export async function crearPagoRecargaUsuario(
     // ==================================================
 
     console.log(
+
       "💳 PAGO DE RECARGA IA PREPARADO:",
+
       {
 
         id_recarga:
@@ -1635,6 +1315,7 @@ export async function crearPagoRecargaUsuario(
           preferencia.id
 
       }
+
     );
 
 
@@ -1643,81 +1324,88 @@ export async function crearPagoRecargaUsuario(
     //
     // EL FRONTEND DEBE REDIRIGIR A:
     //
-    // mercado_pago.init_point
+    // mercado_pago.checkout_url
     // ==================================================
 
-    return res
-      .status(
-        201
-      )
-      .json({
+    return res.status(201).json({
 
-        success:
-          true,
+      success: true,
 
-        message:
-          "Pago de recarga preparado correctamente.",
+      message:
+        "Pago de recarga preparado correctamente.",
 
 
-        paquete: {
+      paquete: {
 
-          codigo:
-            paquete.codigo,
+        codigo:
+          paquete.codigo,
 
-          nombre:
-            paquete.nombre,
+        nombre:
+          paquete.nombre,
 
-          tokens:
-            paquete.tokens,
+        tokens:
+          paquete.tokens,
 
-          precio_mxn:
-            paquete.precio_mxn
+        precio_mxn:
+          paquete.precio_mxn
 
-        },
-
-
-        recarga: {
-
-          id_recarga:
-            idRecargaPendiente,
-
-          estado:
-            "pendiente",
-
-          external_reference:
-            externalReference,
-
-          tokens_comprados:
-            recarga.tokens_comprados,
-
-          licencias_distribuidas:
-            recarga
-              .licencias_distribuidas,
-
-          tokens_por_usuario:
-            recarga
-              .tokens_por_usuario
-
-        },
+      },
 
 
-        mercado_pago: {
+      recarga: {
 
-          preference_id:
-            preferencia.id,
+        id_recarga:
+          idRecargaPendiente,
 
-          init_point:
-            preferencia.init_point,
+        estado:
+          "pendiente",
 
-          sandbox_init_point:
-            preferencia
-              .sandbox_init_point ||
-            null
+        external_reference:
+          externalReference,
 
-        }
+        tokens_comprados:
+          recarga.tokens_comprados,
 
-      });
+        licencias_distribuidas:
+          recarga.licencias_distribuidas,
 
+        tokens_por_usuario:
+          recarga.tokens_por_usuario
+
+      },
+
+
+      mercado_pago: {
+
+        // ==============================================
+        // NUEVO: ENLACE SELECCIONADO POR EL BACKEND
+        // ==============================================
+
+        checkout_url:
+          modoPrueba && preferencia.sandbox_init_point
+            ? preferencia.sandbox_init_point
+            : preferencia.init_point,
+
+        modo_prueba:
+          modoPrueba, 
+
+
+        // ==============================================
+        // DATOS ORIGINALES DE MERCADO PAGO
+        // ==============================================
+
+        preference_id:
+          preferencia.id,
+
+        init_point:
+          preferencia.init_point,
+
+        sandbox_init_point:
+          preferencia.sandbox_init_point || null
+
+      }
+
+    });
 
   } catch (error) {
 
@@ -1727,9 +1415,7 @@ export async function crearPagoRecargaUsuario(
     // LA RECARGA PENDIENTE SE CANCELA.
     // ==================================================
 
-    if (
-      idRecargaPendiente
-    ) {
+    if (idRecargaPendiente) {
 
       try {
 
@@ -1737,64 +1423,56 @@ export async function crearPagoRecargaUsuario(
           `
             UPDATE recargas_ia
 
-            SET
-              estado = 'cancelada'
+            SET estado = 'cancelada'
 
-            WHERE
-              id_recarga = ?
+            WHERE id_recarga = ?
 
               AND estado = 'pendiente'
           `,
-          [
-            idRecargaPendiente
-          ]
+          [idRecargaPendiente]
         );
 
-
-      } catch (
-        cancelError
-      ) {
+      } catch (cancelError) {
 
         console.error(
+
           "⚠️ No se pudo cancelar la recarga pendiente:",
+
           cancelError
+
         );
 
       }
 
     }
 
-
     console.error(
+
       "❌ Error creando pago de recarga IA:",
+
       error
+
     );
 
+    return res.status(
+      error.status || 500
+    ).json({
 
-    return res
-      .status(
-        error.status ||
-        500
-      )
-      .json({
+      success: false,
 
-        success:
-          false,
+      message:
+        error.message ||
 
-        message:
-          error.message ||
-          "Error al preparar el pago de la recarga.",
+        "Error al preparar el pago de la recarga.",
 
-        details:
-          process.env.NODE_ENV ===
-          "development"
+      details:
+        process.env.NODE_ENV === "development"
 
-            ? error.details ||
-              undefined
+          ? error.details || undefined
 
-            : undefined
+          : undefined
 
-      });
+    });
 
   }
 
