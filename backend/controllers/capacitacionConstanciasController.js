@@ -12,6 +12,7 @@ import {
 import pool from "../config/database.js";
 
 import fs from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 
 import path from "node:path";
 
@@ -44,7 +45,7 @@ const constanciasPath = path.join(
   "../storage/constancias-capacitacion"
 );
 
-await fs.mkdir(constanciasPath, {
+mkdirSync(constanciasPath, {
   recursive: true
 });
 
