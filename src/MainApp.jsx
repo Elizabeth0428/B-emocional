@@ -108,6 +108,16 @@ import Nom035Empleado from "./views/Nom035Empleado";
 import ResponderNom035 from "./views/ResponderNom035";
 
 // ==================================================
+// CAPACITACIÓN Y DESARROLLO (RH)
+// ==================================================
+import CapacitacionRH from "./views/CapacitacionRH";
+import NecesidadesCapacitacion from "./views/NecesidadesCapacitacion";
+import EvaluacionDirectivos from "./views/EvaluacionDirectivos";
+import CatalogoCapacitacion from "./views/CatalogoCapacitacion";
+import DinamicasCapacitacion from "./views/DinamicasCapacitacion";
+import VerificarConstancia from "./views/VerificarConstancia";
+
+// ==================================================
 // EDUCATIVO
 // ==================================================
 import RegisterUsuarioEducativo from "./views/RegisterUsuarioEducativo";
@@ -1519,6 +1529,52 @@ const MainApp = () => {
               }
             />
           )}
+          {/* =================================================
+              RH - CAPACITACIÓN Y DESARROLLO
+          ================================================= */}
+          {view === "capacitacionRH" && (
+            <CapacitacionRH
+              key="capacitacionRH"
+              onNavigate={(vista) => {
+                if (
+                  vista === "asignacionesCapacitacion" ||
+                  vista === "resultadosCapacitacion"
+                ) {
+                  return;
+                }
+                setView(vista);
+              }}
+              onBack={() => setView("dashboard")}
+            />
+          )}
+
+          {view === "necesidadesCapacitacion" && (
+            <NecesidadesCapacitacion
+              key="necesidadesCapacitacion"
+              onBack={() => setView("capacitacionRH")}
+            />
+          )}
+
+          {view === "evaluacionDirectivos" && (
+            <EvaluacionDirectivos
+              key="evaluacionDirectivos"
+              onBack={() => setView("capacitacionRH")}
+            />
+          )}
+
+          {view === "catalogoCapacitacion" && (
+            <CatalogoCapacitacion
+              key="catalogoCapacitacion"
+              onBack={() => setView("capacitacionRH")}
+            />
+          )}
+
+          {view === "dinamicasCapacitacion" && (
+            <DinamicasCapacitacion
+              key="dinamicasCapacitacion"
+              onBack={() => setView("capacitacionRH")}
+            />
+          )}
 
         </AnimatePresence>
       </div>
@@ -1706,6 +1762,16 @@ const MainApp = () => {
           path="/nom035/:token"
           element={
             <ResponderNom035 />
+          }
+        />
+        
+        {/* =================================================
+            VERIFICACIÓN PÚBLICA DE CONSTANCIAS (QR)
+        ================================================= */}
+        <Route
+          path="/verificar-constancia/:token"
+          element={
+            <VerificarConstancia />
           }
         />
         

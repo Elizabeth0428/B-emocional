@@ -141,6 +141,13 @@ import checkoutRoutes from "./routes/checkout.js";
 import consumoRoutes from "./routes/consumo.js";
 
 // ============================================================
+// CAPACITACIÓN Y DESARROLLO
+// ============================================================
+
+import capacitacionRoutes from "./routes/capacitacion.js";
+import evaluacionDirectivosRoutes from "./routes/evaluacionDirectivos.js";
+
+// ============================================================
 // PAGOS MIRRORSOUL / MERCADO PAGO
 // ============================================================
 
@@ -891,6 +898,29 @@ app.use(
 console.log(
   "✅ Rutas de consumo cargadas"
 );
+
+// ==================================================
+// CAPACITACIÓN Y DESARROLLO
+// ==================================================
+
+app.use(
+  "/api/capacitacion",
+  capacitacionRoutes
+);
+
+console.log(
+  "✅ Rutas de capacitacion cargadas"
+);
+
+app.use(
+  "/api/evaluacion-directivos",
+  evaluacionDirectivosRoutes
+);
+
+console.log(
+  "✅ Rutas de evaluación de directivos cargadas"
+);
+
 
 // ==================================================
 // ARCHIVOS UPLOADS

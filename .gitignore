@@ -26,3 +26,7 @@ backend/keys/
 .env
 *.env
 backend/.env
+
+# Archivos privados y respaldos del backend
+backend/storage/
+backend/backups/
