@@ -7,25 +7,22 @@ import {
 
 import {
   registrarArchivoAlmacenamiento,
-  eliminarRegistroAlmacenamiento,
-  obtenerAlmacenamientoUsado
+  eliminarRegistroAlmacenamiento
 } from "../svc/consumoService.js";
+
+import {
+  validarCapacidadAlmacenamiento,
+  obtenerResumenAlmacenamiento
+} from "../svc/almacenamientoService.js";
 
 import path from "path";
 import fs from "fs/promises";
 import { fileURLToPath } from "url";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-const __filename =
-  fileURLToPath(
-    import.meta.url
-  );
-
-const __dirname =
-  path.dirname(
-    __filename
-  );
-
+const BYTES_POR_MB = 1024 * 1024;
 
 // ==================================================
 // AUXILIAR: CONVERTIR RUTA WEB A RUTA FÍSICA
@@ -37,413 +34,186 @@ const obtenerRutaFisica = ruta => {
     return null;
   }
 
-
-  const rutaRelativa =
-    String(
-      ruta
-    )
-      .replace(
-        /^[/\\]+/,
-        ""
-      );
-
+  const rutaRelativa = String(ruta)
+    .replace(/^[/\\]+/, "");
 
   return path.resolve(
     __dirname,
     "..",
     rutaRelativa
   );
-
 };
-
 
 // ==================================================
 // AUXILIAR: BORRAR ARCHIVO FÍSICO
 // ==================================================
 
-const borrarArchivoFisico =
-  async rutaFisica => {
+const borrarArchivoFisico = async rutaFisica => {
 
-    if (!rutaFisica) {
-      return false;
-    }
+  if (!rutaFisica) {
+    return false;
+  }
 
+  try {
 
-    try {
+    await fs.unlink(rutaFisica);
 
-      await fs.unlink(
-        rutaFisica
-      );
+    console.log(
+      "🗑️ Archivo físico eliminado:",
+      rutaFisica
+    );
 
+    return true;
 
-      console.log(
-        "🗑️ Archivo físico eliminado:",
-        rutaFisica
-      );
+  } catch (error) {
 
-
+    if (error?.code === "ENOENT") {
       return true;
-
-    } catch (error) {
-
-      if (
-        error?.code ===
-        "ENOENT"
-      ) {
-
-        return true;
-
-      }
-
-
-      console.error(
-        "⚠️ No se pudo eliminar archivo físico:",
-        error.message
-      );
-
-
-      return false;
-
     }
 
-  };
+    console.error(
+      "⚠️ No se pudo eliminar archivo físico:",
+      error.message
+    );
 
+    return false;
+  }
+};
 
 // ==================================================
 // AUXILIAR: CONTEXTO DE ALMACENAMIENTO
-//
-// Obtiene:
-// - usuario
-// - organización
-//
-// Si el usuario no tiene id_organizacion directo,
-// intenta obtenerlo desde su administrador padre.
 // ==================================================
 
-const obtenerContextoAlmacenamiento =
-  async user => {
+const obtenerContextoAlmacenamiento = async user => {
 
-    const idUsuario =
-      Number(
-        user?.id_usuario
-      ) || null;
+  const idUsuario =
+    Number(user?.id_usuario) || null;
 
-
-    if (!idUsuario) {
-
-      return {
-        idUsuario: null,
-        idOrganizacion: null
-      };
-
-    }
-
-
-    const [rows] =
-      await pool.query(
-        `
-          SELECT
-
-            u.id_usuario,
-
-            COALESCE(
-              u.id_organizacion,
-              padre.id_organizacion
-            ) AS id_organizacion
-
-          FROM usuarios u
-
-          LEFT JOIN usuarios padre
-            ON padre.id_usuario =
-               u.id_admin_padre
-
-          WHERE
-            u.id_usuario = ?
-
-          LIMIT 1
-        `,
-        [
-          idUsuario
-        ]
-      );
-
-
-    if (!rows.length) {
-
-      return {
-
-        idUsuario,
-
-        idOrganizacion:
-          Number(
-            user?.id_organizacion
-          ) || null
-
-      };
-
-    }
-
+  if (!idUsuario) {
 
     return {
-
-      idUsuario:
-        Number(
-          rows[0]
-            .id_usuario
-        ) || idUsuario,
-
-      idOrganizacion:
-        Number(
-          rows[0]
-            .id_organizacion
-        ) || null
-
+      idUsuario: null,
+      idOrganizacion: null
     };
+  }
 
-  };
+  const [rows] = await pool.query(
+    `
+      SELECT
+        u.id_usuario,
 
+        COALESCE(
+          u.id_organizacion,
+          padre.id_organizacion
+        ) AS id_organizacion
 
-// ==================================================
-// AUXILIAR: OBTENER PLAN Y LÍMITE DE ESPACIO
-// ==================================================
+      FROM usuarios u
 
-const obtenerPlanAlmacenamiento =
-  async idOrganizacion => {
+      LEFT JOIN usuarios padre
+        ON padre.id_usuario = u.id_admin_padre
 
-    if (!idOrganizacion) {
-      return null;
-    }
+      WHERE u.id_usuario = ?
 
+      LIMIT 1
+    `,
+    [idUsuario]
+  );
 
-    const [rows] =
-      await pool.query(
-        `
-          SELECT
-
-            s.id_suscripcion,
-            s.estado,
-
-            p.id_plan,
-            p.nombre
-              AS plan_nombre,
-
-            p.codigo
-              AS plan_codigo,
-
-            p.almacenamiento_mb
-
-          FROM suscripciones s
-
-          INNER JOIN planes p
-            ON p.id_plan =
-               s.id_plan
-
-          WHERE
-            s.id_organizacion = ?
-
-            AND s.estado IN
-            (
-              'activa',
-              'prueba'
-            )
-
-            AND p.activo = 1
-
-          ORDER BY
-
-            CASE
-              WHEN s.estado = 'activa'
-                THEN 1
-              ELSE 2
-            END,
-
-            s.id_suscripcion DESC
-
-          LIMIT 1
-        `,
-        [
-          idOrganizacion
-        ]
-      );
-
-
-    return rows.length
-      ? rows[0]
-      : null;
-
-  };
-
-
-// ==================================================
-// AUXILIAR: VALIDAR ESPACIO DISPONIBLE
-// ==================================================
-
-const validarEspacioDisponible =
-  async ({
-    idOrganizacion,
-    tamanoArchivo
-  }) => {
-
-    const plan =
-      await obtenerPlanAlmacenamiento(
-        idOrganizacion
-      );
-
-
-    if (!plan) {
-
-      return {
-
-        ok:
-          false,
-
-        status:
-          403,
-
-        message:
-          "No fue posible identificar un plan activo para esta organización."
-
-      };
-
-    }
-
-
-    const limiteMb =
-      Number(
-        plan.almacenamiento_mb ||
-        0
-      );
-
-
-    const limiteBytes =
-      limiteMb *
-      1024 *
-      1024;
-
-
-    const almacenamiento =
-      await obtenerAlmacenamientoUsado(
-        idOrganizacion
-      );
-
-
-    const usadosBytes =
-      Number(
-        almacenamiento
-          ?.bytes_usados ||
-        0
-      );
-
-
-    const archivoBytes =
-      Number(
-        tamanoArchivo ||
-        0
-      );
-
-
-    const totalDespues =
-      usadosBytes +
-      archivoBytes;
-
-
-    if (
-      limiteBytes <= 0
-    ) {
-
-      return {
-
-        ok:
-          false,
-
-        status:
-          403,
-
-        message:
-          "Tu plan no tiene almacenamiento disponible.",
-
-        plan,
-
-        usadosBytes,
-
-        limiteBytes
-
-      };
-
-    }
-
-
-    if (
-      totalDespues >
-      limiteBytes
-    ) {
-
-      const disponiblesBytes =
-        Math.max(
-          limiteBytes -
-          usadosBytes,
-          0
-        );
-
-
-      return {
-
-        ok:
-          false,
-
-        status:
-          413,
-
-        message:
-          "No tienes suficiente espacio disponible para guardar este archivo.",
-
-        plan,
-
-        usadosBytes,
-
-        limiteBytes,
-
-        disponiblesBytes,
-
-        archivoBytes
-
-      };
-
-    }
-
+  if (!rows.length) {
 
     return {
-
-      ok:
-        true,
-
-      plan,
-
-      usadosBytes,
-
-      limiteBytes,
-
-      archivoBytes,
-
-      totalDespues
-
+      idUsuario: null,
+      idOrganizacion: null
     };
+  }
+
+  return {
+
+    idUsuario:
+      Number(rows[0].id_usuario) || idUsuario,
+
+    idOrganizacion:
+      Number(rows[0].id_organizacion) || null
 
   };
+};
 
+// ==================================================
+// AUXILIAR: FORMATEAR ALMACENAMIENTO
+//
+// Incluye almacenamiento base y adicional.
+// ==================================================
+
+function respuestaAlmacenamiento(resumen) {
+
+  if (!resumen) {
+    return null;
+  }
+
+  return {
+
+    plan:
+      resumen.plan?.nombre ?? null,
+
+    base_mb:
+      Number(resumen.base_mb || 0),
+
+    adicional_mb:
+      Number(resumen.adicional_mb || 0),
+
+    limite_mb:
+      Number(resumen.limite_mb || 0),
+
+    usado_mb:
+      Number(resumen.usado_mb || 0),
+
+    disponible_mb:
+      Number(resumen.disponible_mb || 0),
+
+    excedido_mb:
+      Number(resumen.excedido_mb || 0),
+
+    puede_subir_archivos:
+      Boolean(resumen.puede_subir_archivos)
+
+  };
+}
 
 // ==================================================
 // SUBIR ARCHIVO MULTIMEDIA DE UNA SESIÓN
+//
+// ALMACENAMIENTO:
+// - Capacidad incluida en el plan.
+// - Ampliaciones adicionales vigentes.
+// - Validación en bytes.
+// - Transacción de base de datos.
+// - Bloqueo de organización.
 // ==================================================
 
-export async function subirArchivo(
-  req,
-  res
-) {
+export async function subirArchivo(req, res) {
 
-  let idVideoCreado =
-    null;
+  let connection;
 
+  let confirmado = false;
+
+  let commitIntentado = false;
+
+  const rutaFisicaSubida = req.file?.path;
+
+  const fallo = (
+    status,
+    message,
+    almacenamiento
+  ) => {
+
+    const error = new Error(message);
+
+    error.status = status;
+
+    error.almacenamiento = almacenamiento;
+
+    throw error;
+  };
 
   try {
 
@@ -454,315 +224,214 @@ export async function subirArchivo(
       duracion
     } = req.body;
 
-
-    // ==========================================
+    // ==============================================
     // VALIDAR ARCHIVO
-    // ==========================================
+    // ==============================================
 
     if (!req.file) {
 
-      return res.status(
-        400
-      ).json({
-
-        success:
-          false,
-
-        message:
-          "No se recibió archivo"
-
-      });
-
+      fallo(
+        400,
+        "No se recibió archivo"
+      );
     }
 
-
-    // Multer ya guardó el archivo.
-    // Conservamos su ruta para poder eliminarlo
-    // si alguna validación falla.
-
-    const rutaFisicaSubida =
-      req.file.path;
-
-
-    // ==========================================
+    // ==============================================
     // VALIDAR SESIÓN
-    // ==========================================
+    // ==============================================
 
     if (!id_sesion) {
 
-      await borrarArchivoFisico(
-        rutaFisicaSubida
+      fallo(
+        400,
+        "Falta id_sesion"
       );
-
-
-      return res.status(
-        400
-      ).json({
-
-        success:
-          false,
-
-        message:
-          "Falta id_sesion"
-
-      });
-
     }
 
-
-    const [sesion] =
-      await pool.query(
-        `
-          SELECT
-            id_sesion
-
-          FROM sesiones
-
-          WHERE
-            id_sesion = ?
-
-          LIMIT 1
-        `,
-        [
-          id_sesion
-        ]
-      );
-
-
-    if (!sesion.length) {
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
-      );
-
-
-      return res.status(
-        400
-      ).json({
-
-        success:
-          false,
-
-        message:
-          `Sesión ${id_sesion} no existe`
-
-      });
-
-    }
-
-
-    // ==========================================
-    // OBTENER USUARIO / ORGANIZACIÓN
-    // ==========================================
+    // ==============================================
+    // OBTENER USUARIO Y ORGANIZACIÓN
+    // ==============================================
 
     const contexto =
       await obtenerContextoAlmacenamiento(
         req.user
       );
 
+    if (!contexto.idUsuario) {
 
-    if (
-      !contexto
-        .idUsuario
-    ) {
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
+      fallo(
+        401,
+        "No fue posible identificar al usuario."
       );
-
-
-      return res.status(
-        401
-      ).json({
-
-        success:
-          false,
-
-        message:
-          "No fue posible identificar al usuario."
-
-      });
-
     }
 
+    if (!contexto.idOrganizacion) {
 
-    if (
-      !contexto
-        .idOrganizacion
-    ) {
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
+      fallo(
+        403,
+        "No fue posible identificar la organización del usuario."
       );
-
-
-      return res.status(
-        403
-      ).json({
-
-        success:
-          false,
-
-        message:
-          "No fue posible identificar la organización del usuario."
-
-      });
-
     }
 
+    // ==============================================
+    // OBTENER TAMAÑO REAL DEL ARCHIVO
+    // ==============================================
 
-    // ==========================================
-    // VALIDAR ESPACIO DEL PLAN
-    // ==========================================
+    const informacionArchivo =
+      await fs.stat(rutaFisicaSubida);
 
     const tamanoArchivo =
-      Number(
-        req.file.size ||
-        0
-      );
-
-
-    const validacionEspacio =
-      await validarEspacioDisponible({
-
-        idOrganizacion:
-          contexto
-            .idOrganizacion,
-
-        tamanoArchivo
-
-      });
-
+      informacionArchivo.size;
 
     if (
-      !validacionEspacio.ok
+      !informacionArchivo.isFile() ||
+      !Number.isSafeInteger(tamanoArchivo) ||
+      tamanoArchivo <= 0
     ) {
 
-      await borrarArchivoFisico(
-        rutaFisicaSubida
+      fallo(
+        400,
+        "El tamaño del archivo no es válido."
       );
-
-
-      const usadosMb =
-        Number(
-          (
-            (
-              validacionEspacio
-                .usadosBytes ||
-              0
-            ) /
-            1024 /
-            1024
-          ).toFixed(
-            2
-          )
-        );
-
-
-      const limiteMb =
-        Number(
-          validacionEspacio
-            .plan
-            ?.almacenamiento_mb ||
-          0
-        );
-
-
-      const archivoMb =
-        Number(
-          (
-            tamanoArchivo /
-            1024 /
-            1024
-          ).toFixed(
-            2
-          )
-        );
-
-
-      return res
-        .status(
-          validacionEspacio
-            .status ||
-          413
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            validacionEspacio
-              .message,
-
-          almacenamiento: {
-
-            plan:
-              validacionEspacio
-                .plan
-                ?.plan_nombre ||
-              null,
-
-            limite_mb:
-              limiteMb,
-
-            usado_mb:
-              usadosMb,
-
-            archivo_mb:
-              archivoMb,
-
-            disponible_mb:
-              Number(
-                Math.max(
-                  limiteMb -
-                  usadosMb,
-                  0
-                ).toFixed(
-                  2
-                )
-              )
-
-          }
-
-        });
-
     }
 
+    // ==============================================
+    // INICIAR TRANSACCIÓN
+    // ==============================================
 
-    // ==========================================
+    connection =
+      await pool.getConnection();
+
+    await connection.beginTransaction();
+
+    // ==============================================
+    // BLOQUEAR ORGANIZACIÓN
+    //
+    // Evita que dos operaciones que utilizan
+    // este mismo bloqueo registren archivos
+    // simultáneamente sin comprobar el saldo.
+    // ==============================================
+
+    const [organizaciones] =
+      await connection.query(
+        `
+          SELECT id_organizacion
+
+          FROM organizaciones
+
+          WHERE id_organizacion = ?
+
+          FOR UPDATE
+        `,
+        [contexto.idOrganizacion]
+      );
+
+    if (!organizaciones.length) {
+
+      fallo(
+        403,
+        "Organización no encontrada."
+      );
+    }
+
+    // ==============================================
+    // COMPROBAR EXISTENCIA DE LA SESIÓN
+    // ==============================================
+
+    const [sesion] =
+      await connection.query(
+        `
+          SELECT id_sesion
+
+          FROM sesiones
+
+          WHERE id_sesion = ?
+
+          LIMIT 1
+        `,
+        [id_sesion]
+      );
+
+    if (!sesion.length) {
+
+      fallo(
+        400,
+        "Sesión no encontrada."
+      );
+    }
+
+    // ==============================================
+    // VALIDAR CAPACIDAD TOTAL DE ALMACENAMIENTO
+    // ==============================================
+
+    const validacionEspacio =
+      await validarCapacidadAlmacenamiento(
+        contexto.idOrganizacion,
+        tamanoArchivo,
+        connection
+      );
+
+    if (!validacionEspacio.ok) {
+
+      const resumen =
+        await obtenerResumenAlmacenamiento(
+          contexto.idOrganizacion,
+          connection
+        );
+
+      const status =
+        !resumen.suscripcion_activa
+          ? 403
+          : 413;
+
+      fallo(
+
+        status,
+
+        validacionEspacio.message ||
+        validacionEspacio.mensaje ||
+        "No tienes suficiente almacenamiento disponible.",
+
+        {
+          ...respuestaAlmacenamiento(resumen),
+
+          archivo_mb: Number(
+            (
+              tamanoArchivo /
+              BYTES_POR_MB
+            ).toFixed(2)
+          )
+        }
+
+      );
+    }
+
+    // ==============================================
     // RUTA DEL ARCHIVO
-    // ==========================================
+    // ==============================================
 
     const ruta =
       "/uploads/multimedia/" +
       req.file.filename;
 
-
     const formato =
       req.file.mimetype;
-
 
     const tipoArchivo =
       tipo ||
       (
-        String(
-          formato ||
-          ""
-        ).startsWith(
-          "audio/"
-        )
+        String(formato || "")
+          .startsWith("audio/")
           ? "audio"
           : "video"
       );
 
-
-    // ==========================================
+    // ==============================================
     // GUARDAR EN videos_sesion
-    // ==========================================
+    // ==============================================
 
     const [result] =
-      await pool.query(
+      await connection.query(
         `
           INSERT INTO videos_sesion
           (
@@ -781,6 +450,7 @@ export async function subirArchivo(
           )
         `,
         [
+
           id_sesion,
 
           ruta,
@@ -790,263 +460,224 @@ export async function subirArchivo(
           descripcion ||
             "Grabación de sesión",
 
-          duracion ||
-            null,
+          duracion || null,
 
           formato
+
         ]
       );
 
-
-    idVideoCreado =
-      result.insertId;
-
-
-    // ==========================================
+    // ==============================================
     // REGISTRAR ESPACIO UTILIZADO
-    // ==========================================
+    //
+    // Utilizamos la misma conexión.
+    // ==============================================
 
     const registroAlmacenamiento =
-      await registrarArchivoAlmacenamiento({
+      await registrarArchivoAlmacenamiento(
 
-        idOrganizacion:
-          contexto
-            .idOrganizacion,
+        {
 
-        idUsuario:
-          contexto
-            .idUsuario,
+          idOrganizacion:
+            contexto.idOrganizacion,
 
-        modulo:
-          "clinica",
+          idUsuario:
+            contexto.idUsuario,
 
-        tipoArchivo,
+          modulo:
+            "clinica",
 
-        nombreOriginal:
-          req.file.originalname ||
-          null,
-
-        nombreGuardado:
-          req.file.filename ||
-          null,
-
-        rutaArchivo:
-          ruta,
-
-        mimeType:
-          formato,
-
-        tamanoBytes:
-          tamanoArchivo
-
-      });
-
-
-    // Si falló el control de almacenamiento,
-    // no dejamos el video guardado a medias.
-
-    if (
-      !registroAlmacenamiento
-        ?.ok
-    ) {
-
-      await pool.query(
-        `
-          DELETE FROM videos_sesion
-          WHERE id_video = ?
-        `,
-        [
-          idVideoCreado
-        ]
-      );
-
-
-      idVideoCreado =
-        null;
-
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
-      );
-
-
-      return res.status(
-        500
-      ).json({
-
-        success:
-          false,
-
-        message:
-          "No fue posible registrar el espacio utilizado por el archivo."
-
-      });
-
-    }
-
-
-    // ==========================================
-    // ESPACIO ACTUALIZADO
-    // ==========================================
-
-    const almacenamientoActual =
-      await obtenerAlmacenamientoUsado(
-        contexto
-          .idOrganizacion
-      );
-
-
-    const limiteMb =
-      Number(
-        validacionEspacio
-          .plan
-          ?.almacenamiento_mb ||
-        0
-      );
-
-
-    return res
-      .status(
-        201
-      )
-      .json({
-
-        success:
-          true,
-
-        message:
-          "✅ Archivo multimedia guardado",
-
-        id_video:
-          result.insertId,
-
-        ruta,
-
-        tipo:
           tipoArchivo,
 
-        formato,
+          nombreOriginal:
+            req.file.originalname || null,
+
+          nombreGuardado:
+            req.file.filename || null,
+
+          rutaArchivo:
+            ruta,
+
+          mimeType:
+            formato,
+
+          tamanoBytes:
+            tamanoArchivo
+
+        },
+
+        connection
+
+      );
+
+    if (!registroAlmacenamiento?.ok) {
+
+      fallo(
+        500,
+        "No fue posible registrar el espacio utilizado por el archivo."
+      );
+    }
+
+    // ==============================================
+    // OBTENER ALMACENAMIENTO ACTUALIZADO
+    // ==============================================
+
+    const almacenamientoActual =
+      await obtenerResumenAlmacenamiento(
+        contexto.idOrganizacion,
+        connection
+      );
+
+    // ==============================================
+    // CONFIRMAR TRANSACCIÓN
+    // ==============================================
+
+    commitIntentado = true;
+
+    await connection.commit();
+
+    confirmado = true;
+
+    console.log(
+      "💾 Archivo multimedia registrado:",
+      {
+        id_video: result.insertId,
+
+        id_organizacion:
+          contexto.idOrganizacion,
 
         tamano_bytes:
           tamanoArchivo,
 
-        tamano_mb:
-          Number(
-            (
-              tamanoArchivo /
-              1024 /
-              1024
-            ).toFixed(
-              2
-            )
-          ),
+        limite_mb:
+          almacenamientoActual.limite_mb,
 
-        almacenamiento: {
+        adicional_mb:
+          almacenamientoActual.adicional_mb,
 
-          plan:
-            validacionEspacio
-              .plan
-              ?.plan_nombre ||
-            null,
+        usado_mb:
+          almacenamientoActual.usado_mb,
 
-          limite_mb:
-            limiteMb,
+        disponible_mb:
+          almacenamientoActual.disponible_mb
+      }
+    );
 
-          usado_mb:
-            Number(
-              almacenamientoActual
-                ?.mb_usados ||
-              0
-            ),
+    // ==============================================
+    // RESPUESTA
+    // ==============================================
 
-          disponible_mb:
-            Number(
-              Math.max(
-                limiteMb -
-                Number(
-                  almacenamientoActual
-                    ?.mb_usados ||
-                  0
-                ),
-                0
-              ).toFixed(
-                2
-              )
-            )
+    return res.status(201).json({
 
-        }
+      success:
+        true,
 
-      });
+      message:
+        "✅ Archivo multimedia guardado",
 
+      id_video:
+        result.insertId,
+
+      ruta,
+
+      tipo:
+        tipoArchivo,
+
+      formato,
+
+      tamano_bytes:
+        tamanoArchivo,
+
+      tamano_mb:
+        Number(
+          (
+            tamanoArchivo /
+            BYTES_POR_MB
+          ).toFixed(2)
+        ),
+
+      almacenamiento:
+        respuestaAlmacenamiento(
+          almacenamientoActual
+        )
+
+    });
 
   } catch (err) {
+
+    // ==============================================
+    // REVERTIR TRANSACCIÓN
+    // ==============================================
+
+    if (connection && !confirmado) {
+
+      try {
+
+        await connection.rollback();
+
+      } catch (rollbackError) {
+
+        console.error(
+          "❌ Error al revertir transacción:",
+          rollbackError.message
+        );
+      }
+    }
+
+    // ==============================================
+    // ELIMINAR ARCHIVO SI LA CARGA FALLÓ
+    //
+    // Si el resultado del commit es incierto,
+    // conservamos el archivo para evitar borrar
+    // una grabación que pudiera estar registrada.
+    // ==============================================
+
+    if (
+      !commitIntentado &&
+      rutaFisicaSubida
+    ) {
+
+      await borrarArchivoFisico(
+        rutaFisicaSubida
+      );
+    }
 
     console.error(
       "❌ Error al subir archivo:",
       err.message
     );
 
+    return res
+      .status(err.status || 500)
+      .json({
 
-    // Si el INSERT ocurrió antes del error,
-    // intentamos limpiar el registro.
+        success:
+          false,
 
-    if (
-      idVideoCreado
-    ) {
+        message:
+          err.status
+            ? err.message
+            : "Error al subir archivo multimedia",
 
-      try {
+        almacenamiento:
+          err.almacenamiento,
 
-        await pool.query(
-          `
-            DELETE FROM videos_sesion
-            WHERE id_video = ?
-          `,
-          [
-            idVideoCreado
-          ]
-        );
+        error:
+          process.env.NODE_ENV === "development"
+            ? err.message
+            : undefined
 
-      } catch {}
+      });
 
-    }
+  } finally {
 
+    if (connection) {
 
-    // Si Multer alcanzó a guardar el archivo,
-    // también lo eliminamos.
-
-    if (
-      req.file?.path
-    ) {
-
-      await borrarArchivoFisico(
-        req.file.path
-      );
+      connection.release();
 
     }
-
-
-    return res.status(
-      500
-    ).json({
-
-      success:
-        false,
-
-      message:
-        "Error al subir archivo multimedia",
-
-      error:
-        process.env.NODE_ENV ===
-        "development"
-          ? err.message
-          : undefined
-
-    });
-
   }
-
 }
-
 
 // ==================================================
 // TRANSCRIBIR ARCHIVO
@@ -1054,42 +685,31 @@ export async function subirArchivo(
 // POST /api/archivos/:id/transcribir
 //
 // SOPORTA:
-// - audio/webm → presencial
-// - video/webm → videollamada
+// - audio/webm: sesión presencial.
+// - video/webm: videollamada.
 // ==================================================
 
-export async function transcribirArchivo(
-  req,
-  res
-) {
+export async function transcribirArchivo(req, res) {
 
-  const {
-    id
-  } = req.params;
-
+  const { id } = req.params;
 
   try {
 
     if (!id) {
 
-      return res.status(
-        400
-      ).json({
+      return res.status(400).json({
 
-        success:
-          false,
+        success: false,
 
         message:
           "Falta el ID del archivo"
 
       });
-
     }
 
-
-    // ==========================================
+    // ==============================================
     // OBTENER ARCHIVO
-    // ==========================================
+    // ==============================================
 
     const [rows] =
       await pool.query(
@@ -1106,89 +726,60 @@ export async function transcribirArchivo(
 
           FROM videos_sesion
 
-          WHERE
-            id_video = ?
+          WHERE id_video = ?
 
           LIMIT 1
         `,
-        [
-          id
-        ]
+        [id]
       );
-
 
     if (!rows.length) {
 
-      return res.status(
-        404
-      ).json({
+      return res.status(404).json({
 
-        success:
-          false,
+        success: false,
 
         message:
           "Archivo multimedia no encontrado"
 
       });
-
     }
 
+    const archivo = rows[0];
 
-    const archivo =
-      rows[0];
-
-
-    // ==========================================
+    // ==============================================
     // VALIDAR TIPO
-    // ==========================================
+    // ==============================================
 
     const esAudio =
-      archivo.tipo ===
-        "audio" ||
 
-      String(
-        archivo.formato ||
-        ""
-      ).startsWith(
-        "audio/"
-      );
+      archivo.tipo === "audio" ||
 
+      String(archivo.formato || "")
+        .startsWith("audio/");
 
     const esVideo =
-      archivo.tipo ===
-        "video" ||
 
-      String(
-        archivo.formato ||
-        ""
-      ).startsWith(
-        "video/"
-      );
+      archivo.tipo === "video" ||
 
+      String(archivo.formato || "")
+        .startsWith("video/");
 
-    if (
-      !esAudio &&
-      !esVideo
-    ) {
+    if (!esAudio && !esVideo) {
 
-      return res.status(
-        400
-      ).json({
+      return res.status(400).json({
 
-        success:
-          false,
+        success: false,
 
         message:
           "Este archivo no es una grabación de audio o video."
 
       });
-
     }
 
-
-    // ==========================================
+    // ==============================================
     // SI YA EXISTE TRANSCRIPCIÓN
-    // ==========================================
+    // ==============================================
 
     if (
       archivo.transcripcion &&
@@ -1219,46 +810,37 @@ export async function transcribirArchivo(
           archivo.transcripcion
 
       });
-
     }
 
-
-    // ==========================================
+    // ==============================================
     // MARCAR PROCESANDO
-    // ==========================================
+    // ==============================================
 
     await pool.query(
       `
         UPDATE videos_sesion
 
         SET
-          transcripcion_estado =
-            'procesando'
+          transcripcion_estado = 'procesando'
 
-        WHERE
-          id_video = ?
+        WHERE id_video = ?
       `,
-      [
-        id
-      ]
+      [id]
     );
 
-
-    // ==========================================
+    // ==============================================
     // CONSTRUIR RUTA FÍSICA
-    // ==========================================
+    // ==============================================
 
     const rutaFisica =
       obtenerRutaFisica(
         archivo.ruta_video
       );
 
-
     console.log(
       "🎙️ Archivo a transcribir:",
       rutaFisica
     );
-
 
     console.log(
       "📦 Tipo:",
@@ -1267,20 +849,17 @@ export async function transcribirArchivo(
       archivo.formato
     );
 
-
-    // ==========================================
+    // ==============================================
     // TRANSCRIBIR
-    // ==========================================
+    // ==============================================
 
     let resultado;
-
 
     if (esAudio) {
 
       console.log(
         "🎙️ Transcripción presencial"
       );
-
 
       resultado =
         await transcribirAudio(
@@ -1293,59 +872,58 @@ export async function transcribirArchivo(
         "🎥 Transcripción de videollamada"
       );
 
-
       const mimeType =
         archivo.formato ||
         "video/webm";
-
 
       resultado =
         await transcribirMultimedia(
           rutaFisica,
           mimeType
         );
-
     }
 
-
-    if (
-      !resultado?.texto
-    ) {
+    if (!resultado?.texto) {
 
       throw new Error(
         "El servicio de transcripción no devolvió texto."
       );
-
     }
 
-
-    // ==========================================
+    // ==============================================
     // GUARDAR TRANSCRIPCIÓN
-    // ==========================================
+    // ==============================================
 
     await pool.query(
       `
         UPDATE videos_sesion
 
         SET
+
           transcripcion = ?,
+
           transcripcion_estado = 'completada',
+
           transcripcion_fecha = NOW(),
+
           transcripcion_modelo = ?
 
-        WHERE
-          id_video = ?
+        WHERE id_video = ?
       `,
       [
+
         resultado.texto,
 
-        resultado.modelo ||
-          null,
+        resultado.modelo || null,
 
         id
+
       ]
     );
 
+    // ==============================================
+    // RESPUESTA
+    // ==============================================
 
     return res.json({
 
@@ -1373,11 +951,9 @@ export async function transcribirArchivo(
         resultado.texto,
 
       modelo:
-        resultado.modelo ||
-        null
+        resultado.modelo || null
 
     });
-
 
   } catch (err) {
 
@@ -1386,7 +962,6 @@ export async function transcribirArchivo(
       err.message
     );
 
-
     try {
 
       await pool.query(
@@ -1394,23 +969,16 @@ export async function transcribirArchivo(
           UPDATE videos_sesion
 
           SET
-            transcripcion_estado =
-              'error'
+            transcripcion_estado = 'error'
 
-          WHERE
-            id_video = ?
+          WHERE id_video = ?
         `,
-        [
-          id
-        ]
+        [id]
       );
 
     } catch {}
 
-
-    return res.status(
-      500
-    ).json({
+    return res.status(500).json({
 
       success:
         false,
@@ -1419,36 +987,27 @@ export async function transcribirArchivo(
         "Error al transcribir la grabación",
 
       error:
-        err.message
+        process.env.NODE_ENV === "development"
+          ? err.message
+          : undefined
 
     });
-
   }
-
 }
-
 
 // ==================================================
 // OBTENER ARCHIVOS DE UNA SESIÓN
 // ==================================================
 
-export async function obtenerArchivosSesion(
-  req,
-  res
-) {
+export async function obtenerArchivosSesion(req, res) {
 
-  const {
-    id_sesion
-  } = req.params;
-
+  const { id_sesion } = req.params;
 
   try {
 
     if (!id_sesion) {
 
-      return res.status(
-        400
-      ).json({
+      return res.status(400).json({
 
         success:
           false,
@@ -1457,9 +1016,7 @@ export async function obtenerArchivosSesion(
           "Falta id_sesion"
 
       });
-
     }
-
 
     const [rows] =
       await pool.query(
@@ -1467,37 +1024,41 @@ export async function obtenerArchivosSesion(
           SELECT
 
             id_video,
+
             id_sesion,
+
             ruta_video,
+
             tipo,
+
             descripcion,
+
             duracion_segundos,
+
             formato,
+
             transcripcion,
+
             transcripcion_estado,
+
             transcripcion_fecha,
+
             transcripcion_modelo,
+
             fecha_subida
 
           FROM videos_sesion
 
-          WHERE
-            id_sesion = ?
+          WHERE id_sesion = ?
 
-          ORDER BY
-            fecha_subida DESC
+          ORDER BY fecha_subida DESC
         `,
-        [
-          id_sesion
-        ]
+        [id_sesion]
       );
 
-
     return res.json(
-      rows ||
-      []
+      rows || []
     );
-
 
   } catch (err) {
 
@@ -1506,10 +1067,7 @@ export async function obtenerArchivosSesion(
       err.message
     );
 
-
-    return res.status(
-      500
-    ).json({
+    return res.status(500).json({
 
       success:
         false,
@@ -1518,33 +1076,25 @@ export async function obtenerArchivosSesion(
         "Error al obtener archivos de la sesión"
 
     });
-
   }
-
 }
-
 
 // ==================================================
 // ELIMINAR ARCHIVO
+//
+// Al eliminar se actualiza la capacidad total,
+// incluyendo las ampliaciones vigentes.
 // ==================================================
 
-export async function eliminarArchivo(
-  req,
-  res
-) {
+export async function eliminarArchivo(req, res) {
 
-  const {
-    id
-  } = req.params;
-
+  const { id } = req.params;
 
   try {
 
     if (!id) {
 
-      return res.status(
-        400
-      ).json({
+      return res.status(400).json({
 
         success:
           false,
@@ -1553,13 +1103,11 @@ export async function eliminarArchivo(
           "Falta el ID del archivo"
 
       });
-
     }
 
-
-    // ==========================================
+    // ==============================================
     // OBTENER ARCHIVO
-    // ==========================================
+    // ==============================================
 
     const [rows] =
       await pool.query(
@@ -1567,26 +1115,21 @@ export async function eliminarArchivo(
           SELECT
 
             id_video,
+
             ruta_video
 
           FROM videos_sesion
 
-          WHERE
-            id_video = ?
+          WHERE id_video = ?
 
           LIMIT 1
         `,
-        [
-          id
-        ]
+        [id]
       );
-
 
     if (!rows.length) {
 
-      return res.status(
-        404
-      ).json({
+      return res.status(404).json({
 
         success:
           false,
@@ -1595,17 +1138,14 @@ export async function eliminarArchivo(
           "Archivo no encontrado"
 
       });
-
     }
-
 
     const archivo =
       rows[0];
 
-
-    // ==========================================
+    // ==============================================
     // BUSCAR REGISTRO DE ALMACENAMIENTO
-    // ==========================================
+    // ==============================================
 
     const [registrosAlmacenamiento] =
       await pool.query(
@@ -1613,149 +1153,112 @@ export async function eliminarArchivo(
           SELECT
 
             id_registro,
+
             id_organizacion,
+
             id_usuario,
+
             tamano_bytes
 
           FROM almacenamiento_archivos
 
-          WHERE
-            ruta_archivo = ?
+          WHERE ruta_archivo = ?
+
             AND activo = 1
 
-          ORDER BY
-            id_registro DESC
+          ORDER BY id_registro DESC
 
           LIMIT 1
         `,
-        [
-          archivo.ruta_video
-        ]
+        [archivo.ruta_video]
       );
-
 
     const registroAlmacenamiento =
       registrosAlmacenamiento.length
         ? registrosAlmacenamiento[0]
         : null;
 
-
-    // ==========================================
+    // ==============================================
     // BORRAR REGISTRO DE videos_sesion
-    // ==========================================
+    // ==============================================
 
     await pool.query(
       `
         DELETE FROM videos_sesion
 
-        WHERE
-          id_video = ?
+        WHERE id_video = ?
       `,
-      [
-        id
-      ]
+      [id]
     );
 
-
-    // ==========================================
+    // ==============================================
     // LIBERAR ESPACIO
-    // ==========================================
+    // ==============================================
 
-    if (
-      registroAlmacenamiento
-        ?.id_registro
-    ) {
+    if (registroAlmacenamiento?.id_registro) {
 
       await eliminarRegistroAlmacenamiento(
-        registroAlmacenamiento
-          .id_registro
+        registroAlmacenamiento.id_registro
       );
-
     }
 
-
-    // ==========================================
+    // ==============================================
     // BORRAR ARCHIVO FÍSICO
-    // ==========================================
+    // ==============================================
 
     const rutaFisica =
       obtenerRutaFisica(
         archivo.ruta_video
       );
 
-
     const archivoFisicoEliminado =
       await borrarArchivoFisico(
         rutaFisica
       );
 
+    // ==============================================
+    // CONSULTAR ALMACENAMIENTO TOTAL ACTUALIZADO
+    // ==============================================
 
-    // ==========================================
-    // CONSULTAR ESPACIO RESTANTE
-    // ==========================================
-
-    let almacenamiento =
-      null;
-
+    let almacenamiento = null;
 
     if (
-      registroAlmacenamiento
-        ?.id_organizacion
+      registroAlmacenamiento?.id_organizacion
     ) {
 
-      const usado =
-        await obtenerAlmacenamientoUsado(
-          registroAlmacenamiento
-            .id_organizacion
+      const resumen =
+        await obtenerResumenAlmacenamiento(
+          registroAlmacenamiento.id_organizacion
         );
 
-
-      const plan =
-        await obtenerPlanAlmacenamiento(
-          registroAlmacenamiento
-            .id_organizacion
+      almacenamiento =
+        respuestaAlmacenamiento(
+          resumen
         );
-
-
-      const limiteMb =
-        Number(
-          plan
-            ?.almacenamiento_mb ||
-          0
-        );
-
-
-      const usadoMb =
-        Number(
-          usado
-            ?.mb_usados ||
-          0
-        );
-
-
-      almacenamiento = {
-
-        limite_mb:
-          limiteMb,
-
-        usado_mb:
-          usadoMb,
-
-        disponible_mb:
-          Number(
-            Math.max(
-              limiteMb -
-              usadoMb,
-              0
-            ).toFixed(
-              2
-            )
-          )
-
-      };
-
     }
 
+    // ==============================================
+    // CALCULAR ESPACIO LIBERADO
+    // ==============================================
+
+    const espacioLiberadoMb =
+      registroAlmacenamiento
+
+        ? Number(
+            (
+              Number(
+                registroAlmacenamiento.tamano_bytes ||
+                0
+              ) /
+              BYTES_POR_MB
+            ).toFixed(2)
+          )
+
+        : 0;
+
+    // ==============================================
+    // RESPUESTA
+    // ==============================================
 
     return res.json({
 
@@ -1769,26 +1272,11 @@ export async function eliminarArchivo(
         archivoFisicoEliminado,
 
       espacio_liberado_mb:
-        registroAlmacenamiento
-          ? Number(
-              (
-                Number(
-                  registroAlmacenamiento
-                    .tamano_bytes ||
-                  0
-                ) /
-                1024 /
-                1024
-              ).toFixed(
-                2
-              )
-            )
-          : 0,
+        espacioLiberadoMb,
 
       almacenamiento
 
     });
-
 
   } catch (err) {
 
@@ -1797,10 +1285,7 @@ export async function eliminarArchivo(
       err.message
     );
 
-
-    return res.status(
-      500
-    ).json({
+    return res.status(500).json({
 
       success:
         false,
@@ -1809,13 +1294,10 @@ export async function eliminarArchivo(
         "Error al eliminar archivo",
 
       error:
-        process.env.NODE_ENV ===
-        "development"
+        process.env.NODE_ENV === "development"
           ? err.message
           : undefined
 
     });
-
   }
-
 }

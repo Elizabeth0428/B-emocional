@@ -5,6 +5,10 @@
 import pool from "../config/database.js";
 
 import {
+  obtenerResumenAlmacenamiento
+} from "../svc/almacenamientoService.js";
+
+import {
   obtenerResumenConsumo,
   registrarRecargaIA,
   listarRecargasIA,
@@ -19,7 +23,6 @@ import {
 import {
   crearPreferenciaRecarga
 } from "../svc/recargaMercadoPagoService.js";
-
 
 // ==================================================
 // AUXILIAR
@@ -68,15 +71,11 @@ async function obtenerContextoUsuario(idUsuario) {
   );
 
   if (!usuarios.length) {
-
     return null;
-
   }
 
   return usuarios[0];
-
 }
-
 
 // ==================================================
 // AUXILIAR
@@ -90,17 +89,13 @@ async function obtenerOrganizacionUsuario(idUsuario) {
   );
 
   if (!usuario) {
-
     return null;
-
   }
 
   return Number(
     usuario.id_organizacion
   ) || null;
-
 }
-
 
 // ==================================================
 // OBTENER RESUMEN DE CONSUMO
@@ -125,16 +120,12 @@ export async function obtenerResumenConsumoUsuario(
     if (!idUsuario) {
 
       return res.status(401).json({
-
         success: false,
-
         message:
           "No se pudo identificar al usuario."
-
       });
 
     }
-
 
     // ==================================================
     // CONTEXTO DEL USUARIO
@@ -146,12 +137,9 @@ export async function obtenerResumenConsumoUsuario(
     if (!usuario) {
 
       return res.status(404).json({
-
         success: false,
-
         message:
           "Usuario no encontrado."
-
       });
 
     }
@@ -162,16 +150,12 @@ export async function obtenerResumenConsumoUsuario(
     if (!idOrganizacion) {
 
       return res.status(404).json({
-
         success: false,
-
         message:
           "El usuario no tiene una organización asociada."
-
       });
 
     }
-
 
     // ==================================================
     // SUSCRIPCIÓN ACTIVA
@@ -180,7 +164,6 @@ export async function obtenerResumenConsumoUsuario(
     const [suscripciones] = await pool.query(
       `
         SELECT
-
           s.id_suscripcion,
           s.id_organizacion,
           s.id_plan,
@@ -227,12 +210,9 @@ export async function obtenerResumenConsumoUsuario(
     if (!suscripciones.length) {
 
       return res.status(404).json({
-
         success: false,
-
         message:
           "No se encontró una suscripción activa."
-
       });
 
     }
@@ -240,65 +220,26 @@ export async function obtenerResumenConsumoUsuario(
     const suscripcion =
       suscripciones[0];
 
-
     // ==================================================
     // CONSUMO REAL DEL USUARIO
     // ==================================================
 
     const consumo =
       await obtenerResumenConsumo(
-
         idOrganizacion,
-
         idUsuario
-
       );
-
 
     // ==================================================
-    // ALMACENAMIENTO
+    // NUEVO: ALMACENAMIENTO CENTRALIZADO
+    //
+    // PLAN BASE + AMPLIACIONES ACTIVAS
     // ==================================================
 
-    const limiteAlmacenamientoMb =
-      Number(
-        suscripcion.almacenamiento_mb || 0
+    const almacenamiento =
+      await obtenerResumenAlmacenamiento(
+        idOrganizacion
       );
-
-    const almacenamientoUsadoMb =
-      Number(
-        consumo?.almacenamiento?.mb_usados || 0
-      );
-
-    const almacenamientoDisponibleMb =
-      Number(
-        Math.max(
-
-          limiteAlmacenamientoMb -
-          almacenamientoUsadoMb,
-
-          0
-
-        ).toFixed(2)
-      );
-
-    const almacenamientoPorcentaje =
-      limiteAlmacenamientoMb > 0
-
-        ? Number(
-            Math.min(
-
-              (
-                almacenamientoUsadoMb /
-                limiteAlmacenamientoMb
-              ) * 100,
-
-              100
-
-            ).toFixed(1)
-          )
-
-        : 0;
-
 
     // ==================================================
     // SALDO IA
@@ -309,24 +250,17 @@ export async function obtenerResumenConsumoUsuario(
 
     const tokensPlanOrganizacion =
       Number(
-
         saldoIA?.tokens_plan_organizacion ??
-
         suscripcion?.tokens_ia_mensuales ??
-
         0
-
       );
 
     const licenciasTotales =
       Math.max(
-
         Number(
           suscripcion?.licencias_totales || 1
         ),
-
         1
-
       );
 
     const tokensPlanMensuales =
@@ -344,9 +278,8 @@ export async function obtenerResumenConsumoUsuario(
         saldoIA?.tokens_plan_disponibles || 0
       );
 
-
     // ==================================================
-    // RECARGAS
+    // RECARGAS IA
     // ==================================================
 
     const recargasActivas =
@@ -369,28 +302,23 @@ export async function obtenerResumenConsumoUsuario(
         saldoIA?.tokens_recarga_disponibles || 0
       );
 
-
     // ==================================================
-    // TOTAL
+    // TOTAL IA
     // ==================================================
 
     const tokensTotalDisponibles =
       Number(
-
         saldoIA?.tokens_total_disponibles ||
-
         (
           tokensPlanDisponibles +
           tokensRecargaDisponibles
         )
-
       );
 
     const iaPorcentaje =
       Number(
         saldoIA?.porcentaje_plan_usado || 0
       );
-
 
     // ==================================================
     // CONSUMO DEL MES
@@ -411,7 +339,6 @@ export async function obtenerResumenConsumoUsuario(
         consumo?.ia?.tokens_sin_saldo || 0
       );
 
-
     // ==================================================
     // RESPUESTA
     // ==================================================
@@ -420,6 +347,9 @@ export async function obtenerResumenConsumoUsuario(
 
       success: true,
 
+      // ==================================================
+      // USUARIO
+      // ==================================================
 
       usuario: {
 
@@ -443,6 +373,9 @@ export async function obtenerResumenConsumoUsuario(
 
       },
 
+      // ==================================================
+      // PLAN
+      // ==================================================
 
       plan: {
 
@@ -484,28 +417,15 @@ export async function obtenerResumenConsumoUsuario(
 
       },
 
+      // ==================================================
+      // NUEVO: RESUMEN COMPLETO DE ALMACENAMIENTO
+      // ==================================================
 
-      almacenamiento: {
+      almacenamiento,
 
-        archivos:
-          Number(
-            consumo?.almacenamiento?.archivos || 0
-          ),
-
-        limite_mb:
-          limiteAlmacenamientoMb,
-
-        usado_mb:
-          almacenamientoUsadoMb,
-
-        disponible_mb:
-          almacenamientoDisponibleMb,
-
-        porcentaje:
-          almacenamientoPorcentaje
-
-      },
-
+      // ==================================================
+      // INTELIGENCIA ARTIFICIAL
+      // ==================================================
 
       ia: {
 
@@ -516,7 +436,6 @@ export async function obtenerResumenConsumoUsuario(
 
         tokens_consumidos_mes:
           tokensConsumidosMes,
-
 
         // ==============================================
         // PLAN
@@ -533,7 +452,6 @@ export async function obtenerResumenConsumoUsuario(
 
         tokens_plan_disponibles:
           tokensPlanDisponibles,
-
 
         // ==============================================
         // RECARGAS
@@ -554,7 +472,6 @@ export async function obtenerResumenConsumoUsuario(
         tokens_recarga_disponibles:
           tokensRecargaDisponibles,
 
-
         // ==============================================
         // TOTAL
         // ==============================================
@@ -565,9 +482,8 @@ export async function obtenerResumenConsumoUsuario(
         porcentaje:
           iaPorcentaje,
 
-
         // ==============================================
-        // COMPATIBILIDAD
+        // COMPATIBILIDAD CON DASHBOARD
         // ==============================================
 
         tokens_usados:
@@ -591,11 +507,8 @@ export async function obtenerResumenConsumoUsuario(
   } catch (error) {
 
     console.error(
-
       "❌ Error obteniendo resumen de consumo:",
-
       error
-
     );
 
     return res.status(500).json({
@@ -607,9 +520,7 @@ export async function obtenerResumenConsumoUsuario(
 
       error:
         process.env.NODE_ENV === "development"
-
           ? error.message
-
           : undefined
 
     });
@@ -618,9 +529,8 @@ export async function obtenerResumenConsumoUsuario(
 
 }
 
-
 // ==================================================
-// OBTENER PAQUETES DE RECARGA DISPONIBLES
+// OBTENER PAQUETES DE RECARGA IA DISPONIBLES
 //
 // GET /api/consumo/paquetes
 // ==================================================
@@ -705,11 +615,8 @@ export async function obtenerPaquetesRecargaUsuario(
   } catch (error) {
 
     console.error(
-
       "❌ Error consultando paquetes IA:",
-
       error
-
     );
 
     return res.status(500).json({
@@ -721,9 +628,7 @@ export async function obtenerPaquetesRecargaUsuario(
 
       error:
         process.env.NODE_ENV === "development"
-
           ? error.message
-
           : undefined
 
     });
@@ -732,9 +637,8 @@ export async function obtenerPaquetesRecargaUsuario(
 
 }
 
-
 // ==================================================
-// LISTAR RECARGAS
+// LISTAR RECARGAS IA
 //
 // GET /api/consumo/recargas
 // ==================================================
@@ -787,11 +691,8 @@ export async function listarRecargasUsuario(
 
     const saldo =
       await obtenerSaldoIA(
-
         idOrganizacion,
-
         idUsuario
-
       );
 
     return res.json({
@@ -810,11 +711,8 @@ export async function listarRecargasUsuario(
   } catch (error) {
 
     console.error(
-
       "❌ Error listando recargas IA:",
-
       error
-
     );
 
     return res.status(500).json({
@@ -826,9 +724,7 @@ export async function listarRecargasUsuario(
 
       error:
         process.env.NODE_ENV === "development"
-
           ? error.message
-
           : undefined
 
     });
@@ -837,14 +733,12 @@ export async function listarRecargasUsuario(
 
 }
 
-
 // ==================================================
 // CREAR PAGO REAL DE RECARGA IA
 //
 // POST /api/consumo/recargas/comprar
 //
 // BODY:
-//
 // {
 //   "paquete": "IND_RH_400K"
 // }
@@ -890,7 +784,6 @@ export async function crearPagoRecargaUsuario(
 
     }
 
-
     // ==================================================
     // CONTEXTO
     // ==================================================
@@ -929,7 +822,6 @@ export async function crearPagoRecargaUsuario(
 
     }
 
-
     // ==================================================
     // PAQUETE
     // ==================================================
@@ -953,7 +845,6 @@ export async function crearPagoRecargaUsuario(
       });
 
     }
-
 
     // ==================================================
     // VALIDAR PAQUETE
@@ -988,7 +879,6 @@ export async function crearPagoRecargaUsuario(
 
     }
 
-
     // ==================================================
     // REFERENCIA ÚNICA PARA MERCADO PAGO
     // ==================================================
@@ -1004,7 +894,6 @@ export async function crearPagoRecargaUsuario(
       Date.now()
 
     ].join("-");
-
 
     // ==================================================
     // CREAR RECARGA PENDIENTE
@@ -1048,7 +937,6 @@ export async function crearPagoRecargaUsuario(
 
         message:
           recarga?.message ||
-
           "No fue posible preparar la recarga."
 
       });
@@ -1058,7 +946,6 @@ export async function crearPagoRecargaUsuario(
     idRecargaPendiente =
       Number(recarga.id_recarga) || null;
 
-
     // ==================================================
     // FRONTEND
     // ==================================================
@@ -1067,25 +954,22 @@ export async function crearPagoRecargaUsuario(
       String(
 
         process.env.FRONTEND_URL ||
-
         "http://localhost:5175"
 
       )
         .trim()
         .replace(/\/+$/, "");
 
-
     // ==================================================
     // WEBHOOK PÚBLICO
     //
     // OPCIÓN 1:
     //
-    // BACKEND_PUBLIC_URL=https://api.reflejoyalma.com
+    // BACKEND_PUBLIC_URL
     //
     // OPCIÓN 2:
     //
-    // MERCADOPAGO_WEBHOOK_URL=
-    // https://api.reflejoyalma.com/api/pagos/webhook
+    // MERCADOPAGO_WEBHOOK_URL
     // ==================================================
 
     const backendPublicUrl =
@@ -1104,14 +988,11 @@ export async function crearPagoRecargaUsuario(
 
         (
           backendPublicUrl
-
             ? `${backendPublicUrl}/api/pagos/webhook`
-
             : ""
         )
 
       ).trim();
-
 
     // ==================================================
     // SIN WEBHOOK NO ACTIVAMOS PAGOS REALES
@@ -1143,7 +1024,6 @@ export async function crearPagoRecargaUsuario(
 
     }
 
-
     // ==================================================
     // MODO PRUEBA / PRODUCCIÓN
     // ==================================================
@@ -1156,7 +1036,6 @@ export async function crearPagoRecargaUsuario(
       )
         .trim()
         .toLowerCase() === "true";
-
 
     // ==================================================
     // PAGADOR
@@ -1175,7 +1054,6 @@ export async function crearPagoRecargaUsuario(
         ? String(
 
             process.env.MERCADOPAGO_PAYER_TEST_EMAIL ||
-
             ""
 
           )
@@ -1189,7 +1067,6 @@ export async function crearPagoRecargaUsuario(
           )
             .trim()
             .toLowerCase();
-
 
     // ==================================================
     // VALIDAR COMPRADOR DE PRUEBA
@@ -1220,7 +1097,6 @@ export async function crearPagoRecargaUsuario(
       });
 
     }
-
 
     // ==================================================
     // CREAR CHECKOUT PRO
@@ -1256,7 +1132,6 @@ export async function crearPagoRecargaUsuario(
         perfilIndependiente:
           usuario.perfil_independiente,
 
-
         // ==============================================
         // RETORNO AL FRONTEND
         // ==============================================
@@ -1270,7 +1145,6 @@ export async function crearPagoRecargaUsuario(
         failureUrl:
           `${frontendUrl}/recarga-ia-resultado?estado=fallido`,
 
-
         // ==============================================
         // CONFIRMACIÓN SERVIDOR A SERVIDOR
         // ==============================================
@@ -1278,7 +1152,6 @@ export async function crearPagoRecargaUsuario(
         notificationUrl
 
       });
-
 
     // ==================================================
     // LOG
@@ -1318,7 +1191,6 @@ export async function crearPagoRecargaUsuario(
 
     );
 
-
     // ==================================================
     // RESPUESTA
     //
@@ -1334,6 +1206,9 @@ export async function crearPagoRecargaUsuario(
       message:
         "Pago de recarga preparado correctamente.",
 
+      // ==============================================
+      // PAQUETE
+      // ==============================================
 
       paquete: {
 
@@ -1351,6 +1226,9 @@ export async function crearPagoRecargaUsuario(
 
       },
 
+      // ==============================================
+      // RECARGA
+      // ==============================================
 
       recarga: {
 
@@ -1374,23 +1252,17 @@ export async function crearPagoRecargaUsuario(
 
       },
 
+      // ==============================================
+      // MERCADO PAGO
+      // ==============================================
 
       mercado_pago: {
-
-        // ==============================================
-        // NUEVO: ENLACE SELECCIONADO POR EL BACKEND
-        // ==============================================
 
         checkout_url:
           preferencia.init_point,
 
         modo_prueba:
           modoPrueba,
-
-
-        // ==============================================
-        // DATOS ORIGINALES DE MERCADO PAGO
-        // ==============================================
 
         preference_id:
           preferencia.id,
@@ -1460,14 +1332,11 @@ export async function crearPagoRecargaUsuario(
 
       message:
         error.message ||
-
         "Error al preparar el pago de la recarga.",
 
       details:
         process.env.NODE_ENV === "development"
-
           ? error.details || undefined
-
           : undefined
 
     });

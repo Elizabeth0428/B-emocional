@@ -1,10 +1,13 @@
-
 // ==================================================
 // backend/controllers/
 // capacitacionConstanciasLogoController.js
 // ==================================================
 
 import pool from "../config/database.js";
+
+import {
+  obtenerResumenAlmacenamiento
+} from "../svc/almacenamientoService.js";
 
 import sharp from "sharp";
 import fs from "fs/promises";
@@ -16,7 +19,6 @@ import {
   generarNombreLogo,
   validarContenidoLogo
 } from "../config/multerLogoConstancia.js";
-
 
 // ==================================================
 // CONSTANTES
@@ -36,6 +38,7 @@ const MAX_DIMENSION = 4096;
 
 const DIMENSION_FINAL = 1200;
 
+const BYTES_POR_MB = 1024 * 1024;
 
 // ==================================================
 // ERRORES PERSONALIZADOS
@@ -48,9 +51,7 @@ function crearError(status, message) {
   error.status = status;
 
   return error;
-
 }
-
 
 function responderError(res, error) {
 
@@ -66,11 +67,8 @@ function responderError(res, error) {
     message: error.status
       ? error.message
       : "No fue posible procesar el logotipo."
-
   });
-
 }
-
 
 // ==================================================
 // OBTENER CONTEXTO DEL USUARIO
@@ -94,13 +92,11 @@ async function obtenerContexto(
       401,
       "Tu sesión no es válida."
     );
-
   }
 
   const [registros] = await db.query(
     `
     SELECT
-
       u.id_usuario,
       u.rol,
       u.area,
@@ -118,12 +114,9 @@ async function obtenerContexto(
     FROM usuarios u
 
     LEFT JOIN usuarios padre
-
-      ON padre.id_usuario =
-         u.id_admin_padre
+      ON padre.id_usuario = u.id_admin_padre
 
     INNER JOIN organizaciones o
-
       ON o.id_organizacion = COALESCE(
         u.id_organizacion,
         padre.id_organizacion
@@ -142,7 +135,6 @@ async function obtenerContexto(
       403,
       "No tienes una organización asignada."
     );
-
   }
 
   const usuario = registros[0];
@@ -167,7 +159,6 @@ async function obtenerContexto(
       403,
       "Esta función pertenece al módulo de RH."
     );
-
   }
 
   // ================================================
@@ -175,17 +166,12 @@ async function obtenerContexto(
   // ================================================
 
   const esAdministrador =
-
     usuario.tipo_admin === "master" ||
-
     usuario.tipo_admin === "normal";
 
   const esIndependiente =
-
     esIndependienteRH &&
-
     usuario.rol === "independiente" &&
-
     (
       !usuario.id_admin_padre ||
       Number(usuario.id_admin_padre) === idUsuario
@@ -197,7 +183,6 @@ async function obtenerContexto(
       403,
       "No tienes permisos para administrar el logotipo."
     );
-
   }
 
   if (usuario.estado !== "activa") {
@@ -206,13 +191,10 @@ async function obtenerContexto(
       403,
       "La organización no se encuentra activa."
     );
-
   }
 
   return usuario;
-
 }
-
 
 // ==================================================
 // BLOQUEAR ORGANIZACIÓN
@@ -226,7 +208,6 @@ async function bloquearOrganizacion(
   const [registros] = await db.query(
     `
     SELECT
-
       id_organizacion,
       estado
 
@@ -245,7 +226,6 @@ async function bloquearOrganizacion(
       404,
       "Organización no encontrada."
     );
-
   }
 
   if (registros[0].estado !== "activa") {
@@ -254,11 +234,8 @@ async function bloquearOrganizacion(
       403,
       "La organización no se encuentra activa."
     );
-
   }
-
 }
-
 
 // ==================================================
 // OBTENER CONFIGURACIÓN
@@ -286,9 +263,7 @@ async function buscarConfiguracion(
   );
 
   return registros[0] || null;
-
 }
-
 
 // ==================================================
 // CREAR CONFIGURACIÓN SI NO EXISTE
@@ -309,48 +284,32 @@ async function asegurarConfiguracion(
   if (configuracion) {
 
     return configuracion;
-
   }
 
   const nombreEmisor =
-
     usuario.nombre_comercial ||
-
     usuario.nombre ||
-
     "Capacitación y desarrollo";
 
   await db.query(
     `
     INSERT INTO capacitacion_constancias_config (
-
       id_organizacion,
-
       id_usuario_actualizacion,
-
       nombre_emisor,
-
       subtitulo,
-
       nombre_responsable,
-
       cargo_responsable
-
     )
 
     VALUES (?, ?, ?, ?, ?, ?)
     `,
     [
       usuario.id_organizacion,
-
       usuario.id_usuario,
-
       nombreEmisor,
-
       "DESARROLLO DEL TALENTO HUMANO",
-
       usuario.responsable || "",
-
       "Responsable de capacitación"
     ]
   );
@@ -363,9 +322,7 @@ async function asegurarConfiguracion(
     );
 
   return configuracion;
-
 }
-
 
 // ==================================================
 // VALIDAR Y OPTIMIZAR IMAGEN
@@ -379,7 +336,6 @@ async function optimizarLogo(file) {
       400,
       "Debes seleccionar un logotipo."
     );
-
   }
 
   if (file.buffer.length > MAX_LOGO_BYTES) {
@@ -388,7 +344,6 @@ async function optimizarLogo(file) {
       413,
       "El logotipo supera el máximo permitido de 2 MB."
     );
-
   }
 
   if (
@@ -402,7 +357,6 @@ async function optimizarLogo(file) {
       415,
       "El archivo no contiene una imagen PNG o JPG válida."
     );
-
   }
 
   try {
@@ -413,7 +367,6 @@ async function optimizarLogo(file) {
 
       limitInputPixels:
         MAX_PIXELES
-
     };
 
     const metadata =
@@ -436,7 +389,6 @@ async function optimizarLogo(file) {
         415,
         "El formato real de la imagen no está permitido."
       );
-
     }
 
     const formatoEsperado =
@@ -452,7 +404,6 @@ async function optimizarLogo(file) {
         415,
         "El contenido no coincide con el formato declarado."
       );
-
     }
 
     // ==============================================
@@ -466,24 +417,17 @@ async function optimizarLogo(file) {
       Number(metadata.height || 0);
 
     if (
-
       ancho <= 0 ||
-
       alto <= 0 ||
-
       ancho > MAX_DIMENSION ||
-
       alto > MAX_DIMENSION ||
-
       ancho * alto > MAX_PIXELES
-
     ) {
 
       throw crearError(
         400,
         "Las dimensiones del logotipo son demasiado grandes."
       );
-
     }
 
     // ==============================================
@@ -498,7 +442,6 @@ async function optimizarLogo(file) {
         415,
         "No se permiten logotipos animados."
       );
-
     }
 
     // ==============================================
@@ -510,15 +453,10 @@ async function optimizarLogo(file) {
     // ==============================================
 
     const resultado = await sharp(
-
       file.buffer,
-
       opciones
-
     )
-
       .rotate()
-
       .resize({
 
         width: DIMENSION_FINAL,
@@ -528,21 +466,15 @@ async function optimizarLogo(file) {
         fit: "inside",
 
         withoutEnlargement: true
-
       })
-
       .toColourspace("srgb")
-
       .png({
 
         compressionLevel: 9
-
       })
-
       .toBuffer({
 
         resolveWithObject: true
-
       });
 
     if (
@@ -553,7 +485,6 @@ async function optimizarLogo(file) {
         413,
         "El logotipo optimizado supera los 2 MB. Selecciona una imagen más sencilla."
       );
-
     }
 
     return {
@@ -568,7 +499,6 @@ async function optimizarLogo(file) {
         resultado.data.length,
 
       mime_type: "image/png"
-
     };
 
   } catch (error) {
@@ -576,18 +506,14 @@ async function optimizarLogo(file) {
     if (error.status) {
 
       throw error;
-
     }
 
     throw crearError(
       415,
       "No fue posible decodificar la imagen. Verifica que el archivo no esté dañado."
     );
-
   }
-
 }
-
 
 // ==================================================
 // VALIDAR NOMBRE Y RUTA PRIVADA
@@ -608,19 +534,13 @@ function obtenerRutaFisica(nombreArchivo) {
       409,
       "El nombre del archivo almacenado no es válido."
     );
-
   }
 
   return path.join(
-
     logosConstanciasPath,
-
     nombre
-
   );
-
 }
-
 
 // ==================================================
 // OBTENER REGISTRO DE ALMACENAMIENTO
@@ -643,17 +563,14 @@ async function obtenerRegistroLogo(
         409,
         "El logotipo no tiene un registro de almacenamiento válido."
       );
-
     }
 
     return null;
-
   }
 
   const [registros] = await db.query(
     `
     SELECT
-
       id_registro,
       id_organizacion,
       id_usuario,
@@ -683,15 +600,10 @@ async function obtenerRegistroLogo(
     ${bloquear ? "FOR UPDATE" : ""}
     `,
     [
-
       configuracion.id_registro_almacenamiento,
-
       idOrganizacion,
-
       MODULO,
-
       TIPO_ARCHIVO
-
     ]
   );
 
@@ -701,7 +613,6 @@ async function obtenerRegistroLogo(
       409,
       "El registro de almacenamiento del logotipo no es válido."
     );
-
   }
 
   const registro =
@@ -716,181 +627,189 @@ async function obtenerRegistroLogo(
   );
 
   const rutaEsperada =
-
     `${DIRECTORIO_RELATIVO}/` +
-
     registro.nombre_guardado;
 
   if (
-
     registro.ruta_archivo !== rutaEsperada ||
-
     configuracion.logo_url !== rutaEsperada ||
-
     registro.mime_type !== "image/png"
-
   ) {
 
     throw crearError(
       409,
       "La información del logotipo almacenado no coincide."
     );
-
   }
 
   return registro;
-
 }
 
-
 // ==================================================
-// VALIDAR ALMACENAMIENTO CONTRATADO
+// VALIDAR ALMACENAMIENTO BASE + ADICIONAL
+// ==================================================
+//
+// La capacidad total incluye:
+//
+// 1. Almacenamiento del plan contratado.
+// 2. Ampliaciones activas de almacenamiento.
 //
 // En caso de reemplazo, se descuenta el tamaño
 // del logotipo anterior.
+//
+// La organización debe estar bloqueada mediante
+// FOR UPDATE antes de ejecutar esta función.
+//
 // ==================================================
 
 async function validarAlmacenamiento(
-
   db,
-
   idOrganizacion,
-
   bytesNuevoLogo,
-
   bytesLogoAnterior = 0
-
 ) {
 
-  const [planes] = await db.query(
-    `
-    SELECT
+  const bytesNuevo =
+    Number(bytesNuevoLogo);
 
-      s.id_suscripcion,
+  const bytesAnterior =
+    Number(bytesLogoAnterior);
 
-      p.nombre AS plan_nombre,
+  // ================================================
+  // VALIDAR TAMAÑOS
+  // ================================================
 
-      p.almacenamiento_mb
+  if (
+    !Number.isSafeInteger(bytesNuevo) ||
+    bytesNuevo <= 0 ||
+    !Number.isSafeInteger(bytesAnterior) ||
+    bytesAnterior < 0
+  ) {
 
-    FROM suscripciones s
+    throw crearError(
+      400,
+      "El tamaño del logotipo no es válido."
+    );
+  }
 
-    INNER JOIN planes p
+  // ================================================
+  // OBTENER CAPACIDAD TOTAL CONTRATADA
+  // ================================================
 
-      ON p.id_plan = s.id_plan
+  const resumen =
+    await obtenerResumenAlmacenamiento(
+      idOrganizacion,
+      db
+    );
 
-    WHERE s.id_organizacion = ?
-
-      AND s.estado IN (
-        'activa',
-        'prueba'
-      )
-
-      AND p.activo = 1
-
-    ORDER BY
-
-      CASE
-
-        WHEN s.estado = 'activa'
-          THEN 1
-
-        ELSE 2
-
-      END,
-
-      s.id_suscripcion DESC
-
-    LIMIT 1
-
-    FOR UPDATE
-    `,
-    [idOrganizacion]
-  );
-
-  if (!planes.length) {
+  if (!resumen.suscripcion_activa) {
 
     throw crearError(
       403,
       "No tienes una suscripción activa."
     );
-
   }
 
   const limiteBytes =
+    Number(resumen.limite_bytes);
 
-    Number(
-      planes[0].almacenamiento_mb || 0
-    ) *
+  const usadosBytes =
+    Number(resumen.usado_bytes);
 
-    1024 *
-
-    1024;
-
-  const [archivos] = await db.query(
-    `
-    SELECT tamano_bytes
-
-    FROM almacenamiento_archivos
-
-    WHERE id_organizacion = ?
-
-      AND activo = 1
-
-    FOR UPDATE
-    `,
-    [idOrganizacion]
-  );
-
-  const usadosBytes = archivos.reduce(
-
-    (total, archivo) =>
-      total + Number(archivo.tamano_bytes || 0),
-
-    0
-
-  );
-
-  const nuevoConsumo =
-
-    Math.max(
-      usadosBytes - bytesLogoAnterior,
-      0
-    ) +
-
-    bytesNuevoLogo;
+  // ================================================
+  // VALIDAR INFORMACIÓN DEL ALMACENAMIENTO
+  // ================================================
 
   if (
+    !Number.isSafeInteger(limiteBytes) ||
+    limiteBytes < 0 ||
+    !Number.isSafeInteger(usadosBytes) ||
+    usadosBytes < bytesAnterior
+  ) {
 
-    !Number.isFinite(limiteBytes) ||
+    throw crearError(
+      409,
+      "El registro de almacenamiento no es válido."
+    );
+  }
 
-    limiteBytes <= 0 ||
+  // ================================================
+  // DESCONTAR EL LOGOTIPO ANTERIOR
+  // ================================================
 
+  const nuevoConsumo =
+    usadosBytes -
+    bytesAnterior +
+    bytesNuevo;
+
+  // ================================================
+  // VALIDAR CAPACIDAD DISPONIBLE
+  // ================================================
+
+  if (
     !Number.isSafeInteger(nuevoConsumo) ||
-
     nuevoConsumo > limiteBytes
-
   ) {
 
     throw crearError(
       413,
       "No tienes suficiente almacenamiento disponible."
     );
-
   }
+
+  const bytesDisponibles =
+    limiteBytes - nuevoConsumo;
+
+  // ================================================
+  // DEVOLVER RESUMEN ACTUALIZADO
+  // ================================================
 
   return {
 
-    limite_bytes: limiteBytes,
+    limite_bytes:
+      limiteBytes,
 
-    bytes_usados: nuevoConsumo,
+    bytes_usados:
+      nuevoConsumo,
 
     bytes_disponibles:
-      limiteBytes - nuevoConsumo
+      bytesDisponibles,
 
+    base_mb:
+      Number(resumen.base_mb || 0),
+
+    adicional_mb:
+      Number(resumen.adicional_mb || 0),
+
+    limite_mb:
+      Number(resumen.limite_mb || 0),
+
+    usado_mb:
+      Number(
+        (
+          nuevoConsumo /
+          BYTES_POR_MB
+        ).toFixed(3)
+      ),
+
+    disponible_mb:
+      Number(
+        (
+          bytesDisponibles /
+          BYTES_POR_MB
+        ).toFixed(3)
+      ),
+
+    bytes_logo_anterior:
+      bytesAnterior,
+
+    bytes_logo_nuevo:
+      bytesNuevo,
+
+    ampliaciones_activas:
+      Number(resumen.ampliaciones_activas || 0)
   };
-
 }
-
 
 // ==================================================
 // DESACTIVAR REGISTRO DE ALMACENAMIENTO
@@ -905,7 +824,6 @@ async function desactivarRegistroLogo(
   if (!registro) {
 
     return;
-
   }
 
   const [resultado] = await db.query(
@@ -913,9 +831,7 @@ async function desactivarRegistroLogo(
     UPDATE almacenamiento_archivos
 
     SET
-
       activo = 0,
-
       eliminado_en = NOW()
 
     WHERE id_registro = ?
@@ -929,15 +845,10 @@ async function desactivarRegistroLogo(
       AND activo = 1
     `,
     [
-
       registro.id_registro,
-
       idOrganizacion,
-
       MODULO,
-
       TIPO_ARCHIVO
-
     ]
   );
 
@@ -947,11 +858,8 @@ async function desactivarRegistroLogo(
       409,
       "No fue posible actualizar el almacenamiento del logotipo."
     );
-
   }
-
 }
-
 
 // ==================================================
 // ELIMINAR ARCHIVO FÍSICO
@@ -964,7 +872,6 @@ async function eliminarArchivoFisico(
   if (!rutaFisica) {
 
     return true;
-
   }
 
   try {
@@ -978,25 +885,17 @@ async function eliminarArchivoFisico(
     if (error.code === "ENOENT") {
 
       return true;
-
     }
 
     console.error(
-
       "No fue posible eliminar el archivo físico:",
-
       rutaFisica,
-
       error
-
     );
 
     return false;
-
   }
-
 }
-
 
 // ==================================================
 // METADATOS PÚBLICOS DEL LOGOTIPO
@@ -1011,7 +910,6 @@ function construirDatosLogo(
   if (!registro) {
 
     return null;
-
   }
 
   return {
@@ -1032,18 +930,14 @@ function construirDatosLogo(
       Number(
         (
           Number(registro.tamano_bytes || 0) /
-          1024 /
-          1024
+          BYTES_POR_MB
         ).toFixed(3)
       ),
 
     url:
       "/api/capacitacion/constancias/configuracion/logo/imagen"
-
   };
-
 }
-
 
 // ==================================================
 // SUBIR O REEMPLAZAR LOGOTIPO
@@ -1080,6 +974,17 @@ export async function subirLogoConstancia(
     conn =
       await pool.getConnection();
 
+    // ==============================================
+    // AISLAMIENTO DE LA TRANSACCIÓN
+    //
+    // Consultar la capacidad actualizada después
+    // de bloquear la organización.
+    // ==============================================
+
+    await conn.query(
+      "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+    );
+
     await conn.beginTransaction();
 
     const usuario =
@@ -1091,12 +996,13 @@ export async function subirLogoConstancia(
     const idOrganizacion =
       usuario.id_organizacion;
 
+    // ==============================================
+    // BLOQUEAR ORGANIZACIÓN
+    // ==============================================
+
     await bloquearOrganizacion(
-
       conn,
-
       idOrganizacion
-
     );
 
     // ==============================================
@@ -1105,24 +1011,16 @@ export async function subirLogoConstancia(
 
     const configuracion =
       await asegurarConfiguracion(
-
         conn,
-
         usuario
-
       );
 
     const logoAnterior =
       await obtenerRegistroLogo(
-
         conn,
-
         configuracion,
-
         idOrganizacion,
-
         true
-
       );
 
     if (logoAnterior) {
@@ -1131,26 +1029,23 @@ export async function subirLogoConstancia(
         obtenerRutaFisica(
           logoAnterior.nombre_guardado
         );
-
     }
 
     // ==============================================
     // VALIDAR CUOTA DE ALMACENAMIENTO
+    //
+    // Plan base + ampliaciones activas.
+    // Descontar el logotipo anterior.
     // ==============================================
 
     const almacenamiento =
       await validarAlmacenamiento(
-
         conn,
-
         idOrganizacion,
-
         imagen.tamano_bytes,
-
         Number(
           logoAnterior?.tamano_bytes || 0
         )
-
       );
 
     // ==============================================
@@ -1161,9 +1056,7 @@ export async function subirLogoConstancia(
       generarNombreLogo("logo.png");
 
     const rutaRelativa =
-
       `${DIRECTORIO_RELATIVO}/` +
-
       nombreGuardado;
 
     rutaNueva =
@@ -1172,19 +1065,13 @@ export async function subirLogoConstancia(
       );
 
     const nombreOriginal =
-
       path.basename(
-
         String(
           req.file.originalname || "logo.png"
         ).replace(/\\/g, "/")
-
       )
-
-      .replace(/[\x00-\x1F\x7F]/g, "")
-
-      .slice(0, 255)
-
+        .replace(/[\x00-\x1F\x7F]/g, "")
+        .slice(0, 255)
       || "logo.png";
 
     // ==============================================
@@ -1208,7 +1095,6 @@ export async function subirLogoConstancia(
     } finally {
 
       await archivo.close();
-
     }
 
     // ==============================================
@@ -1218,51 +1104,30 @@ export async function subirLogoConstancia(
     const [registroNuevo] = await conn.query(
       `
       INSERT INTO almacenamiento_archivos (
-
         id_organizacion,
-
         id_usuario,
-
         modulo,
-
         tipo_archivo,
-
         nombre_original,
-
         nombre_guardado,
-
         ruta_archivo,
-
         mime_type,
-
         tamano_bytes,
-
         activo
-
       )
 
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
       `,
       [
-
         idOrganizacion,
-
         usuario.id_usuario,
-
         MODULO,
-
         TIPO_ARCHIVO,
-
         nombreOriginal,
-
         nombreGuardado,
-
         rutaRelativa,
-
         imagen.mime_type,
-
         imagen.tamano_bytes
-
       ]
     );
 
@@ -1278,27 +1143,18 @@ export async function subirLogoConstancia(
       UPDATE capacitacion_constancias_config
 
       SET
-
         logo_url = ?,
-
         id_registro_almacenamiento = ?,
-
         id_usuario_actualizacion = ?,
-
         actualizado_en = NOW()
 
       WHERE id_organizacion = ?
       `,
       [
-
         rutaRelativa,
-
         idRegistro,
-
         usuario.id_usuario,
-
         idOrganizacion
-
       ]
     );
 
@@ -1309,15 +1165,10 @@ export async function subirLogoConstancia(
     if (logoAnterior) {
 
       await desactivarRegistroLogo(
-
         conn,
-
         logoAnterior,
-
         idOrganizacion
-
       );
-
     }
 
     // ==============================================
@@ -1341,6 +1192,10 @@ export async function subirLogoConstancia(
         rutaAnterior
       );
 
+    // ==============================================
+    // RESPUESTA
+    // ==============================================
+
     return res.status(
       logoAnterior ? 200 : 201
     ).json({
@@ -1351,16 +1206,15 @@ export async function subirLogoConstancia(
         Boolean(logoAnterior),
 
       message: logoAnterior
-
         ? "Logotipo actualizado correctamente."
-
         : "Logotipo guardado correctamente.",
 
       logo: {
 
         ...construirDatosLogo({
 
-          id_registro: idRegistro,
+          id_registro:
+            idRegistro,
 
           nombre_original:
             nombreOriginal,
@@ -1370,23 +1224,26 @@ export async function subirLogoConstancia(
 
           tamano_bytes:
             imagen.tamano_bytes
-
         }),
 
-        ancho: imagen.ancho,
+        ancho:
+          imagen.ancho,
 
-        alto: imagen.alto
-
+        alto:
+          imagen.alto
       },
 
       almacenamiento,
 
       limpieza_pendiente:
         !limpiezaCorrecta
-
     });
 
   } catch (error) {
+
+    // ==============================================
+    // REVERTIR TRANSACCIÓN
+    // ==============================================
 
     if (conn && !confirmado) {
 
@@ -1399,29 +1256,26 @@ export async function subirLogoConstancia(
         console.error(
           rollbackError
         );
-
       }
-
     }
 
+    // ==============================================
+    // ELIMINAR NUEVO ARCHIVO SI FALLÓ LA OPERACIÓN
+    //
     // Si el commit fue intentado, se conserva
     // el archivo para evitar perder información
     // ante un resultado de transacción incierto.
+    // ==============================================
 
     if (
-
       archivoNuevoCreado &&
-
       !confirmado &&
-
       !commitIntentado
-
     ) {
 
       await eliminarArchivoFisico(
         rutaNueva
       );
-
     }
 
     if (
@@ -1433,7 +1287,6 @@ export async function subirLogoConstancia(
         "Transacción de logotipo pendiente de conciliación:",
         rutaNueva
       );
-
     }
 
     return responderError(
@@ -1446,13 +1299,9 @@ export async function subirLogoConstancia(
     if (conn) {
 
       conn.release();
-
     }
-
   }
-
 }
-
 
 // ==================================================
 // CONSULTAR INFORMACIÓN DEL LOGOTIPO
@@ -1470,22 +1319,15 @@ export async function obtenerLogoConstancia(
 
     const configuracion =
       await buscarConfiguracion(
-
         pool,
-
         usuario.id_organizacion
-
       );
 
     const registro =
       await obtenerRegistroLogo(
-
         pool,
-
         configuracion,
-
         usuario.id_organizacion
-
       );
 
     return res.json({
@@ -1497,7 +1339,6 @@ export async function obtenerLogoConstancia(
 
       logo:
         construirDatosLogo(registro)
-
     });
 
   } catch (error) {
@@ -1506,11 +1347,8 @@ export async function obtenerLogoConstancia(
       res,
       error
     );
-
   }
-
 }
-
 
 // ==================================================
 // MOSTRAR IMAGEN DEL LOGOTIPO
@@ -1531,22 +1369,15 @@ export async function visualizarLogoConstancia(
 
     const configuracion =
       await buscarConfiguracion(
-
         pool,
-
         usuario.id_organizacion
-
       );
 
     const registro =
       await obtenerRegistroLogo(
-
         pool,
-
         configuracion,
-
         usuario.id_organizacion
-
       );
 
     if (!registro) {
@@ -1555,7 +1386,6 @@ export async function visualizarLogoConstancia(
         404,
         "No existe un logotipo personalizado."
       );
-
     }
 
     const rutaFisica =
@@ -1580,15 +1410,12 @@ export async function visualizarLogoConstancia(
           404,
           "El archivo del logotipo no está disponible."
         );
-
       }
 
       throw error;
-
     }
 
     if (
-
       buffer.length !==
         Number(registro.tamano_bytes) ||
 
@@ -1596,15 +1423,17 @@ export async function visualizarLogoConstancia(
         buffer,
         "image/png"
       )
-
     ) {
 
       throw crearError(
         409,
         "El archivo del logotipo no es válido."
       );
-
     }
+
+    // ==============================================
+    // CABECERAS DE SEGURIDAD
+    // ==============================================
 
     res.setHeader(
       "Content-Type",
@@ -1639,11 +1468,8 @@ export async function visualizarLogoConstancia(
       res,
       error
     );
-
   }
-
 }
-
 
 // ==================================================
 // ELIMINAR LOGOTIPO PERSONALIZADO
@@ -1651,6 +1477,7 @@ export async function visualizarLogoConstancia(
 // No elimina la configuración.
 // No elimina las constancias emitidas.
 // No modifica el logotipo general de la organización.
+// Libera el almacenamiento contabilizado.
 // ==================================================
 
 export async function eliminarLogoConstancia(
@@ -1680,36 +1507,28 @@ export async function eliminarLogoConstancia(
     const idOrganizacion =
       usuario.id_organizacion;
 
+    // ==============================================
+    // BLOQUEAR ORGANIZACIÓN
+    // ==============================================
+
     await bloquearOrganizacion(
-
       conn,
-
       idOrganizacion
-
     );
 
     const configuracion =
       await buscarConfiguracion(
-
         conn,
-
         idOrganizacion,
-
         true
-
       );
 
     const registro =
       await obtenerRegistroLogo(
-
         conn,
-
         configuracion,
-
         idOrganizacion,
-
         true
-
       );
 
     if (!registro) {
@@ -1724,9 +1543,7 @@ export async function eliminarLogoConstancia(
 
         message:
           "No existe un logotipo personalizado."
-
       });
-
     }
 
     rutaFisica =
@@ -1743,23 +1560,16 @@ export async function eliminarLogoConstancia(
       UPDATE capacitacion_constancias_config
 
       SET
-
         logo_url = NULL,
-
         id_registro_almacenamiento = NULL,
-
         id_usuario_actualizacion = ?,
-
         actualizado_en = NOW()
 
       WHERE id_organizacion = ?
       `,
       [
-
         usuario.id_usuario,
-
         idOrganizacion
-
       ]
     );
 
@@ -1768,14 +1578,14 @@ export async function eliminarLogoConstancia(
     // ==============================================
 
     await desactivarRegistroLogo(
-
       conn,
-
       registro,
-
       idOrganizacion
-
     );
+
+    // ==============================================
+    // CONFIRMAR TRANSACCIÓN
+    // ==============================================
 
     await conn.commit();
 
@@ -1804,7 +1614,6 @@ export async function eliminarLogoConstancia(
 
       limpieza_pendiente:
         !limpiezaCorrecta
-
     });
 
   } catch (error) {
@@ -1820,9 +1629,7 @@ export async function eliminarLogoConstancia(
         console.error(
           rollbackError
         );
-
       }
-
     }
 
     return responderError(
@@ -1835,9 +1642,6 @@ export async function eliminarLogoConstancia(
     if (conn) {
 
       conn.release();
-
     }
-
   }
-
 }

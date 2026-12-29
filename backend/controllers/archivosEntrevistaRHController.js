@@ -11,81 +11,111 @@ import {
 
 import {
   registrarArchivoAlmacenamiento,
-  eliminarRegistroAlmacenamiento,
-  obtenerAlmacenamientoUsado
+  eliminarRegistroAlmacenamiento
 } from "../svc/consumoService.js";
+
+import {
+  validarCapacidadAlmacenamiento,
+  obtenerResumenAlmacenamiento
+} from "../svc/almacenamientoService.js";
 
 import path from "path";
 import fs from "fs/promises";
 import { fileURLToPath } from "url";
 
 // ==================================================
-// RUTAS DEL PROYECTO
+// CONFIGURACIÓN
 // ==================================================
 
-const __filename =
-  fileURLToPath(
-    import.meta.url
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const BYTES_POR_MB = 1024 * 1024;
+
+const DIRECTORIO_MULTIMEDIA = path.resolve(
+  __dirname,
+  "../uploads/multimedia"
+);
+
+// ==================================================
+// AUXILIAR: CONVERTIR BYTES A MB
+// ==================================================
+
+const convertirMb = bytes =>
+  Number(
+    (Number(bytes || 0) / BYTES_POR_MB).toFixed(2)
   );
 
-const __dirname =
-  path.dirname(
-    __filename
+// ==================================================
+// AUXILIAR: OBTENER RUTA FÍSICA
+// ==================================================
+
+const obtenerRutaFisica = ruta => {
+  const relativa = String(ruta || "")
+    .replace(/^[/\\]+/, "");
+
+  if (!relativa) {
+    throw new Error("Ruta de grabación inválida");
+  }
+
+  const absoluta = path.resolve(
+    __dirname,
+    "..",
+    relativa
   );
+
+  const diferencia = path.relative(
+    DIRECTORIO_MULTIMEDIA,
+    absoluta
+  );
+
+  if (
+    !diferencia ||
+    diferencia === ".." ||
+    diferencia.startsWith(".." + path.sep) ||
+    path.isAbsolute(diferencia)
+  ) {
+    throw new Error("Ruta de grabación no permitida");
+  }
+
+  return absoluta;
+};
 
 // ==================================================
 // AUXILIAR: BORRAR ARCHIVO FÍSICO
 // ==================================================
 
-const borrarArchivoFisico =
-  async rutaFisica => {
+const borrarArchivoFisico = async rutaFisica => {
+  if (!rutaFisica) {
+    return false;
+  }
 
-    if (!rutaFisica) {
-      return false;
-    }
+  try {
+    await fs.unlink(rutaFisica);
 
-    try {
+    console.log(
+      "🗑️ Archivo físico RH eliminado:",
+      rutaFisica
+    );
 
-      await fs.unlink(
-        rutaFisica
-      );
+    return true;
 
-      console.log(
-        "🗑️ Archivo físico RH eliminado:",
-        rutaFisica
-      );
-
+  } catch (error) {
+    if (error?.code === "ENOENT") {
       return true;
-
-    } catch (error) {
-
-      if (
-        error?.code ===
-        "ENOENT"
-      ) {
-        return true;
-      }
-
-      console.error(
-        "⚠️ No se pudo eliminar archivo físico RH:",
-        error.message
-      );
-
-      return false;
     }
-  };
+
+    console.error(
+      "⚠️ No se pudo eliminar archivo físico RH:",
+      error.message
+    );
+
+    return false;
+  }
+};
 
 // ==================================================
 // AUXILIAR: NORMALIZAR MIME
-//
-// Evita:
-// .webm -> text/plain
-//
-// Convierte a:
-// video/webm
-// audio/webm
-// audio/ogg
-// video/mp4
 // ==================================================
 
 const normalizarMimeGrabacion = ({
@@ -95,87 +125,38 @@ const normalizarMimeGrabacion = ({
 }) => {
 
   const tipoNormalizado =
-    String(
-      tipo || ""
-    )
-      .trim()
-      .toLowerCase() ===
-    "audio"
+    String(tipo || "").trim().toLowerCase() === "audio"
       ? "audio"
       : "video";
 
   const mimeRecibido =
-    String(
-      mime || ""
-    )
-      .trim()
-      .toLowerCase();
+    String(mime || "").trim().toLowerCase();
 
   const nombre =
-    String(
-      nombreArchivo || ""
-    )
-      .trim()
-      .toLowerCase();
+    String(nombreArchivo || "").trim().toLowerCase();
 
-  // ==================================================
-  // WEBM
-  // ==================================================
-
-  if (
-    nombre.endsWith(
-      ".webm"
-    )
-  ) {
-
-    return tipoNormalizado ===
-      "audio"
+  if (nombre.endsWith(".webm")) {
+    return tipoNormalizado === "audio"
       ? "audio/webm"
       : "video/webm";
   }
 
-  // ==================================================
-  // OGG
-  // ==================================================
-
-  if (
-    nombre.endsWith(
-      ".ogg"
-    )
-  ) {
+  if (nombre.endsWith(".ogg")) {
     return "audio/ogg";
   }
 
-  // ==================================================
-  // MP4
-  // ==================================================
-
-  if (
-    nombre.endsWith(
-      ".mp4"
-    )
-  ) {
-
-    return tipoNormalizado ===
-      "audio"
+  if (nombre.endsWith(".mp4")) {
+    return tipoNormalizado === "audio"
       ? "audio/mp4"
       : "video/mp4";
   }
 
-  // ==================================================
-  // MIME INVÁLIDO
-  // ==================================================
-
   if (
     !mimeRecibido ||
-    mimeRecibido ===
-      "text/plain" ||
-    mimeRecibido ===
-      "application/octet-stream"
+    mimeRecibido === "text/plain" ||
+    mimeRecibido === "application/octet-stream"
   ) {
-
-    return tipoNormalizado ===
-      "audio"
+    return tipoNormalizado === "audio"
       ? "audio/webm"
       : "video/webm";
   }
@@ -184,498 +165,357 @@ const normalizarMimeGrabacion = ({
 };
 
 // ==================================================
-// AUXILIAR: OBTENER PLAN DE ALMACENAMIENTO
+// AUXILIAR: RESPUESTA DE ALMACENAMIENTO
 // ==================================================
 
-const obtenerPlanAlmacenamiento =
-  async idOrganizacion => {
+const respuestaAlmacenamiento = resumen => {
+  if (!resumen) {
+    return null;
+  }
 
-    if (!idOrganizacion) {
-      return null;
-    }
+  return {
+    plan: resumen.plan?.nombre || null,
 
-    const [rows] =
-      await pool.query(
-        `
-          SELECT
+    suscripcion_activa:
+      Boolean(resumen.suscripcion_activa),
 
-            s.id_suscripcion,
-            s.estado,
+    base_mb:
+      Number(resumen.base_mb || 0),
 
-            p.id_plan,
-            p.nombre AS plan_nombre,
-            p.codigo AS plan_codigo,
-            p.almacenamiento_mb
+    adicional_mb:
+      Number(resumen.adicional_mb || 0),
 
-          FROM suscripciones s
+    limite_mb:
+      Number(resumen.limite_mb || 0),
 
-          INNER JOIN planes p
-            ON p.id_plan =
-               s.id_plan
+    usado_mb:
+      Number(resumen.usado_mb || 0),
 
-          WHERE
-            s.id_organizacion = ?
+    disponible_mb:
+      Number(resumen.disponible_mb || 0),
 
-            AND s.estado IN
-            (
-              'activa',
-              'prueba'
-            )
+    excedido_mb:
+      Number(resumen.excedido_mb || 0),
 
-            AND p.activo = 1
+    limite_bytes:
+      Number(resumen.limite_bytes || 0),
 
-          ORDER BY
+    usado_bytes:
+      Number(resumen.usado_bytes || 0),
 
-            CASE
-              WHEN s.estado =
-                'activa'
-              THEN 1
-              ELSE 2
-            END,
+    disponible_bytes:
+      Number(resumen.disponible_bytes || 0),
 
-            s.id_suscripcion DESC
+    puede_subir_archivos:
+      Boolean(resumen.puede_subir_archivos),
 
-          LIMIT 1
-        `,
-        [
-          idOrganizacion
-        ]
-      );
-
-    return rows.length
-      ? rows[0]
-      : null;
+    ampliaciones_activas:
+      Number(resumen.ampliaciones_activas || 0)
   };
+};
 
 // ==================================================
-// AUXILIAR: VALIDAR ESPACIO
+// AUXILIAR: ERROR CONTROLADO
 // ==================================================
 
-const validarEspacioDisponible =
-  async ({
-    idOrganizacion,
-    tamanoArchivo
-  }) => {
+const crearError = (message, status = 500) => {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+};
 
-    const plan =
-      await obtenerPlanAlmacenamiento(
-        idOrganizacion
-      );
+// ==================================================
+// AUXILIAR: BLOQUEAR ORGANIZACIÓN
+// ==================================================
 
-    if (!plan) {
+const bloquearOrganizacion = async (
+  connection,
+  idOrganizacion
+) => {
 
-      return {
-        ok: false,
+  const [rows] = await connection.query(
+    `
+      SELECT id_organizacion
+      FROM organizaciones
+      WHERE id_organizacion = ?
+      FOR UPDATE
+    `,
+    [idOrganizacion]
+  );
 
-        status: 403,
-
-        message:
-          "No fue posible identificar un plan activo para esta organización."
-      };
-    }
-
-    const limiteMb =
-      Number(
-        plan.almacenamiento_mb ||
-        0
-      );
-
-    const limiteBytes =
-      limiteMb *
-      1024 *
-      1024;
-
-    const almacenamiento =
-      await obtenerAlmacenamientoUsado(
-        idOrganizacion
-      );
-
-    const usadosBytes =
-      Number(
-        almacenamiento
-          ?.bytes_usados ||
-        0
-      );
-
-    const archivoBytes =
-      Number(
-        tamanoArchivo ||
-        0
-      );
-
-    const totalDespues =
-      usadosBytes +
-      archivoBytes;
-
-    // ==================================================
-    // PLAN SIN ESPACIO
-    // ==================================================
-
-    if (
-      limiteBytes <= 0
-    ) {
-
-      return {
-        ok: false,
-
-        status: 403,
-
-        message:
-          "Tu plan no tiene almacenamiento disponible.",
-
-        plan,
-
-        usadosBytes,
-
-        limiteBytes,
-
-        archivoBytes
-      };
-    }
-
-    // ==================================================
-    // ESPACIO EXCEDIDO
-    // ==================================================
-
-    if (
-      totalDespues >
-      limiteBytes
-    ) {
-
-      return {
-        ok: false,
-
-        status: 413,
-
-        message:
-          "No tienes suficiente espacio disponible para guardar esta grabación.",
-
-        plan,
-
-        usadosBytes,
-
-        limiteBytes,
-
-        archivoBytes
-      };
-    }
-
-    return {
-      ok: true,
-
-      plan,
-
-      usadosBytes,
-
-      limiteBytes,
-
-      archivoBytes,
-
-      totalDespues
-    };
-  };
+  if (!rows.length) {
+    throw crearError(
+      "No fue posible identificar la organización.",
+      403
+    );
+  }
+};
 
 // ==================================================
 // AUXILIAR: VALIDAR ACCESO RH
 //
-// SOPORTA:
 // - Master
-// - Admin RH
+// - Administrador RH
 // - Usuario RH
 // - Independiente con perfil RH
 // ==================================================
 
-const validarAccesoEntrevistaRH =
-  async (
-    idProspecto,
-    idEntrevista,
-    user
-  ) => {
+const validarAccesoEntrevistaRH = async (
+  idProspecto,
+  idEntrevista,
+  user,
+  connection = pool
+) => {
 
-    const idUsuario =
-      Number(
-        user?.id_usuario
-      ) || null;
+  const idUsuario =
+    Number(user?.id_usuario) || null;
 
-    if (!idUsuario) {
-
-      return {
-        ok: false,
-
-        status: 401,
-
-        message:
-          "No se pudo identificar al usuario"
-      };
-    }
-
-    // ==================================================
-    // OBTENER CONTEXTO REAL
-    // ==================================================
-
-    const [usuarios] =
-      await pool.query(
-        `
-          SELECT
-
-            u.id_usuario,
-            u.tipo_admin,
-            u.area,
-            u.rol,
-            u.id_admin_padre,
-
-            COALESCE(
-              u.id_organizacion,
-              padre.id_organizacion
-            ) AS id_organizacion,
-
-            o.tipo AS tipo_organizacion,
-
-            o.perfil_independiente,
-
-            o.estado AS estado_organizacion
-
-          FROM usuarios u
-
-          LEFT JOIN usuarios padre
-            ON padre.id_usuario =
-               u.id_admin_padre
-
-          LEFT JOIN organizaciones o
-            ON o.id_organizacion =
-               COALESCE(
-                 u.id_organizacion,
-                 padre.id_organizacion
-               )
-
-          WHERE
-            u.id_usuario = ?
-
-          LIMIT 1
-        `,
-        [
-          idUsuario
-        ]
-      );
-
-    if (
-      !usuarios.length
-    ) {
-
-      return {
-        ok: false,
-
-        status: 401,
-
-        message:
-          "No se pudo identificar al usuario"
-      };
-    }
-
-    const usuario =
-      usuarios[0];
-
-    // ==================================================
-    // NORMALIZAR DATOS
-    // ==================================================
-
-    const tipoAdmin =
-      String(
-        usuario.tipo_admin ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-
-    const area =
-      String(
-        usuario.area ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-
-    const rol =
-      String(
-        usuario.rol ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-
-    const perfilIndependiente =
-      String(
-        usuario
-          .perfil_independiente ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-
-    const estadoOrganizacion =
-      String(
-        usuario
-          .estado_organizacion ||
-        ""
-      )
-        .trim()
-        .toLowerCase();
-
-    // ==================================================
-    // PERMISOS
-    // ==================================================
-
-    const esMaster =
-      tipoAdmin ===
-      "master";
-
-    const esAdminRH =
-      tipoAdmin ===
-        "normal" &&
-      area ===
-        "rh";
-
-    const esUsuarioRH =
-      rol ===
-        "rh" &&
-      area ===
-        "rh";
-
-    const esIndependienteRH =
-      rol ===
-        "independiente" &&
-      area ===
-        "independiente" &&
-      perfilIndependiente ===
-        "rh" &&
-      estadoOrganizacion ===
-        "activa";
-
-    const tienePermiso =
-      esMaster ||
-      esAdminRH ||
-      esUsuarioRH ||
-      esIndependienteRH;
-
-    if (!tienePermiso) {
-
-      return {
-        ok: false,
-
-        status: 403,
-
-        message:
-          "No tienes permiso para acceder a archivos de entrevistas RH"
-      };
-    }
-
-    // ==================================================
-    // VALIDAR ENTREVISTA
-    // ==================================================
-
-    let query = `
-      SELECT
-
-        ep.id_entrevista,
-        ep.id_prospecto,
-        ep.modalidad,
-        ep.enlace_videollamada,
-        ep.grabacion_url,
-        ep.transcripcion,
-        ep.estatus,
-
-        p.id_mirror,
-        p.nombre,
-        p.id_admin_padre
-
-      FROM entrevistas_prospectos ep
-
-      INNER JOIN prospectos p
-        ON p.id_prospecto =
-           ep.id_prospecto
-
-      WHERE
-        ep.id_prospecto = ?
-
-        AND ep.id_entrevista = ?
-    `;
-
-    const params = [
-      idProspecto,
-      idEntrevista
-    ];
-
-    // ==================================================
-    // MASTER VE TODO
-    // LOS DEMÁS SOLO SUS PROSPECTOS
-    // ==================================================
-
-    if (!esMaster) {
-
-      query += `
-        AND p.id_admin_padre = ?
-      `;
-
-      params.push(
-        idUsuario
-      );
-    }
-
-    query += `
-      LIMIT 1
-    `;
-
-    const [rows] =
-      await pool.query(
-        query,
-        params
-      );
-
-    if (!rows.length) {
-
-      return {
-        ok: false,
-
-        status: 404,
-
-        message:
-          "Entrevista no encontrada o no tienes permiso para acceder a ella"
-      };
-    }
-
+  if (!idUsuario) {
     return {
-      ok: true,
-
-      entrevista:
-        rows[0],
-
-      contexto: {
-
-        idUsuario,
-
-        idOrganizacion:
-          Number(
-            usuario.id_organizacion
-          ) || null,
-
-        tipoAdmin,
-
-        area,
-
-        rol,
-
-        perfilIndependiente,
-
-        esMaster,
-
-        esAdminRH,
-
-        esUsuarioRH,
-
-        esIndependienteRH
-      }
+      ok: false,
+      status: 401,
+      message: "No se pudo identificar al usuario"
     };
+  }
+
+  // ==================================================
+  // OBTENER CONTEXTO REAL DEL USUARIO
+  // ==================================================
+
+  const [usuarios] = await connection.query(
+    `
+      SELECT
+        u.id_usuario,
+        u.tipo_admin,
+        u.area,
+        u.rol,
+        u.id_admin_padre,
+
+        COALESCE(
+          u.id_organizacion,
+          padre.id_organizacion
+        ) AS id_organizacion,
+
+        o.tipo AS tipo_organizacion,
+        o.perfil_independiente,
+        o.estado AS estado_organizacion
+
+      FROM usuarios u
+
+      LEFT JOIN usuarios padre
+        ON padre.id_usuario = u.id_admin_padre
+
+      LEFT JOIN organizaciones o
+        ON o.id_organizacion = COALESCE(
+          u.id_organizacion,
+          padre.id_organizacion
+        )
+
+      WHERE u.id_usuario = ?
+
+      LIMIT 1
+    `,
+    [idUsuario]
+  );
+
+  if (!usuarios.length) {
+    return {
+      ok: false,
+      status: 401,
+      message: "No se pudo identificar al usuario"
+    };
+  }
+
+  const usuario = usuarios[0];
+
+  const tipoAdmin =
+    String(usuario.tipo_admin || "")
+      .trim()
+      .toLowerCase();
+
+  const area =
+    String(usuario.area || "")
+      .trim()
+      .toLowerCase();
+
+  const rol =
+    String(usuario.rol || "")
+      .trim()
+      .toLowerCase();
+
+  const perfilIndependiente =
+    String(usuario.perfil_independiente || "")
+      .trim()
+      .toLowerCase();
+
+  const estadoOrganizacion =
+    String(usuario.estado_organizacion || "")
+      .trim()
+      .toLowerCase();
+
+  // ==================================================
+  // PERMISOS
+  // ==================================================
+
+  const esMaster =
+    tipoAdmin === "master";
+
+  const esAdminRH =
+    tipoAdmin === "normal" &&
+    area === "rh";
+
+  const esUsuarioRH =
+    rol === "rh" &&
+    area === "rh";
+
+  const esIndependienteRH =
+    rol === "independiente" &&
+    area === "independiente" &&
+    perfilIndependiente === "rh" &&
+    estadoOrganizacion === "activa";
+
+  const tienePermiso =
+    esMaster ||
+    esAdminRH ||
+    esUsuarioRH ||
+    esIndependienteRH;
+
+  if (!tienePermiso) {
+    return {
+      ok: false,
+      status: 403,
+      message:
+        "No tienes permiso para acceder a archivos de entrevistas RH"
+    };
+  }
+
+  // ==================================================
+  // VALIDAR ENTREVISTA
+  // ==================================================
+
+  let query = `
+    SELECT
+      ep.id_entrevista,
+      ep.id_prospecto,
+      ep.modalidad,
+      ep.enlace_videollamada,
+      ep.grabacion_url,
+      ep.transcripcion,
+      ep.estatus,
+
+      p.id_mirror,
+      p.nombre,
+      p.id_admin_padre,
+
+      COALESCE(
+        propietario.id_organizacion,
+        superior.id_organizacion
+      ) AS id_organizacion_prospecto
+
+    FROM entrevistas_prospectos ep
+
+    INNER JOIN prospectos p
+      ON p.id_prospecto = ep.id_prospecto
+
+    LEFT JOIN usuarios propietario
+      ON propietario.id_usuario = p.id_admin_padre
+
+    LEFT JOIN usuarios superior
+      ON superior.id_usuario =
+        propietario.id_admin_padre
+
+    WHERE ep.id_prospecto = ?
+
+      AND ep.id_entrevista = ?
+  `;
+
+  const params = [
+    idProspecto,
+    idEntrevista
+  ];
+
+  // ==================================================
+  // MASTER VE TODO
+  // LOS DEMÁS SOLO SUS PROSPECTOS
+  // ==================================================
+
+  if (!esMaster) {
+    query += `
+      AND p.id_admin_padre = ?
+    `;
+
+    params.push(idUsuario);
+  }
+
+  query += `
+    LIMIT 1
+  `;
+
+  const [rows] = await connection.query(
+    query,
+    params
+  );
+
+  if (!rows.length) {
+    return {
+      ok: false,
+      status: 404,
+      message:
+        "Entrevista no encontrada o no tienes permiso para acceder a ella"
+    };
+  }
+
+  const entrevista = rows[0];
+
+  const idOrganizacionUsuario =
+    Number(usuario.id_organizacion) || null;
+
+  const idOrganizacionProspecto =
+    Number(
+      entrevista.id_organizacion_prospecto
+    ) || null;
+
+  // ==================================================
+  // VALIDAR ORGANIZACIÓN DEL PROSPECTO
+  // ==================================================
+
+  if (
+    !esMaster &&
+    idOrganizacionProspecto &&
+    idOrganizacionUsuario !==
+      idOrganizacionProspecto
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      message:
+        "El prospecto pertenece a otra organización."
+    };
+  }
+
+  return {
+    ok: true,
+
+    entrevista,
+
+    contexto: {
+      idUsuario,
+
+      idOrganizacion: esMaster
+        ? idOrganizacionProspecto
+        : idOrganizacionUsuario,
+
+      tipoAdmin,
+      area,
+      rol,
+      perfilIndependiente,
+      esMaster,
+      esAdminRH,
+      esUsuarioRH,
+      esIndependienteRH
+    }
   };
+};
 
 // ==================================================
 // SUBIR GRABACIÓN RH
@@ -689,54 +529,50 @@ export async function subirArchivoEntrevistaRH(
   res
 ) {
 
-  let idVideoCreado =
-    null;
+  let connection = null;
 
-  let idRegistroAlmacenamiento =
-    null;
+  let transaccionIniciada = false;
+
+  let commitIntentado = false;
+
+  let confirmado = false;
+
+  const rutaFisicaSubida =
+    req.file?.path || null;
 
   try {
 
+    // ==================================================
+    // VALIDAR ARCHIVO
+    // ==================================================
+
+    if (!req.file || !rutaFisicaSubida) {
+      return res.status(400).json({
+        success: false,
+        message: "No se recibió archivo"
+      });
+    }
+
+    // ==================================================
+    // VALIDAR IDENTIFICADORES
+    // ==================================================
+
     const idProspecto =
-      Number(
-        req.params
-          .idProspecto
-      );
+      Number(req.params.idProspecto);
 
     const idEntrevista =
-      Number(
-        req.params
-          .idEntrevista
-      );
-
-    // ==================================================
-    // VALIDAR IDS
-    // ==================================================
+      Number(req.params.idEntrevista);
 
     if (
-      !Number.isInteger(
-        idProspecto
-      ) ||
+      !Number.isInteger(idProspecto) ||
       idProspecto <= 0 ||
-
-      !Number.isInteger(
-        idEntrevista
-      ) ||
+      !Number.isInteger(idEntrevista) ||
       idEntrevista <= 0
     ) {
-
-      return res
-        .status(
-          400
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "Identificador de prospecto o entrevista inválido"
-        });
+      throw crearError(
+        "Identificador de prospecto o entrevista inválido",
+        400
+      );
     }
 
     // ==================================================
@@ -750,244 +586,56 @@ export async function subirArchivoEntrevistaRH(
         req.user
       );
 
-    if (
-      !acceso.ok
-    ) {
-
-      return res
-        .status(
-          acceso.status
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            acceso.message
-        });
+    if (!acceso.ok) {
+      throw crearError(
+        acceso.message,
+        acceso.status
+      );
     }
-
-    // ==================================================
-    // VALIDAR ARCHIVO
-    // ==================================================
-
-    if (
-      !req.file
-    ) {
-
-      return res
-        .status(
-          400
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "No se recibió archivo"
-        });
-    }
-
-    // ==================================================
-    // ARCHIVO YA GUARDADO POR MULTER
-    // ==================================================
-
-    const rutaFisicaSubida =
-      req.file.path;
-
-    // ==================================================
-    // CONTEXTO
-    // ==================================================
 
     const idUsuario =
-      Number(
-        acceso.contexto
-          ?.idUsuario
-      ) || null;
+      Number(acceso.contexto?.idUsuario) || null;
 
     const idOrganizacion =
-      Number(
-        acceso.contexto
-          ?.idOrganizacion
-      ) || null;
+      Number(acceso.contexto?.idOrganizacion) || null;
 
-    console.log(
-      "📦 Contexto almacenamiento RH:",
-      {
-        id_usuario:
-          idUsuario,
-
-        id_organizacion:
-          idOrganizacion
-      }
-    );
-
-    // ==================================================
-    // VALIDAR USUARIO
-    // ==================================================
-
-    if (
-      !idUsuario
-    ) {
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
+    if (!idUsuario) {
+      throw crearError(
+        "No fue posible identificar al usuario.",
+        401
       );
+    }
 
-      return res
-        .status(
-          401
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "No fue posible identificar al usuario."
-        });
+    if (!idOrganizacion) {
+      throw crearError(
+        "No fue posible identificar la organización.",
+        403
+      );
     }
 
     // ==================================================
-    // VALIDAR ORGANIZACIÓN
+    // OBTENER TAMAÑO REAL DEL ARCHIVO
     // ==================================================
 
-    if (
-      !idOrganizacion
-    ) {
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
-      );
-
-      return res
-        .status(
-          403
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "No fue posible identificar la organización del usuario."
-        });
-    }
-
-    // ==================================================
-    // TAMAÑO REAL
-    // ==================================================
+    const informacionArchivo =
+      await fs.stat(rutaFisicaSubida);
 
     const tamanoArchivo =
-      Number(
-        req.file.size ||
-        0
-      );
-
-    // ==================================================
-    // VALIDAR ESPACIO DEL PLAN
-    // ==================================================
-
-    const validacionEspacio =
-      await validarEspacioDisponible({
-
-        idOrganizacion,
-
-        tamanoArchivo
-      });
+      Number(informacionArchivo.size);
 
     if (
-      !validacionEspacio.ok
+      !informacionArchivo.isFile() ||
+      !Number.isSafeInteger(tamanoArchivo) ||
+      tamanoArchivo <= 0
     ) {
-
-      await borrarArchivoFisico(
-        rutaFisicaSubida
+      throw crearError(
+        "El tamaño de la grabación no es válido.",
+        400
       );
-
-      const usadosMb =
-        Number(
-          (
-            Number(
-              validacionEspacio
-                .usadosBytes ||
-              0
-            ) /
-            1024 /
-            1024
-          ).toFixed(
-            2
-          )
-        );
-
-      const limiteMb =
-        Number(
-          validacionEspacio
-            .plan
-            ?.almacenamiento_mb ||
-          0
-        );
-
-      const archivoMb =
-        Number(
-          (
-            tamanoArchivo /
-            1024 /
-            1024
-          ).toFixed(
-            2
-          )
-        );
-
-      return res
-        .status(
-          validacionEspacio
-            .status ||
-          413
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            validacionEspacio
-              .message,
-
-          almacenamiento: {
-
-            plan:
-              validacionEspacio
-                .plan
-                ?.plan_nombre ||
-              null,
-
-            limite_mb:
-              limiteMb,
-
-            usado_mb:
-              usadosMb,
-
-            archivo_mb:
-              archivoMb,
-
-            disponible_mb:
-              Number(
-                Math.max(
-                  limiteMb -
-                  usadosMb,
-                  0
-                ).toFixed(
-                  2
-                )
-              )
-          }
-        });
     }
 
     // ==================================================
-    // DATOS DEL ARCHIVO
+    // DATOS DE LA GRABACIÓN
     // ==================================================
 
     const {
@@ -997,281 +645,239 @@ export async function subirArchivoEntrevistaRH(
     } = req.body;
 
     const tipoFinal =
-      String(
-        tipo || ""
-      )
+      String(tipo || "")
         .trim()
-        .toLowerCase() ===
-      "audio"
-        ? "audio"
-        : "video";
+        .toLowerCase() === "audio"
+          ? "audio"
+          : "video";
+
+    const nombreGuardado =
+      String(req.file.filename || "");
+
+    if (
+      !nombreGuardado ||
+      nombreGuardado !== path.basename(nombreGuardado) ||
+      nombreGuardado.includes("\\") ||
+      nombreGuardado === "." ||
+      nombreGuardado === ".."
+    ) {
+      throw crearError(
+        "Nombre de archivo inválido.",
+        400
+      );
+    }
 
     const ruta =
-      "/uploads/multimedia/" +
-      req.file.filename;
-
-    // ==================================================
-    // NORMALIZAR MIME
-    // ==================================================
+      "/uploads/multimedia/" + nombreGuardado;
 
     const formato =
       normalizarMimeGrabacion({
-
-        mime:
-          req.file
-            ?.mimetype,
-
-        nombreArchivo:
-          req.file
-            ?.filename ||
-          req.file
-            ?.originalname,
-
-        tipo:
-          tipoFinal
+        mime: req.file.mimetype,
+        nombreArchivo: nombreGuardado,
+        tipo: tipoFinal
       });
-
-    console.log(
-      "📦 MIME RH normalizado:",
-      {
-
-        recibido:
-          req.file
-            ?.mimetype,
-
-        guardado:
-          formato,
-
-        tipo:
-          tipoFinal,
-
-        archivo:
-          req.file
-            ?.filename
-      }
-    );
-
-    // ==================================================
-    // DURACIÓN
-    // ==================================================
 
     const duracionNumero =
-      Number(
-        duracion
-      );
+      Number(duracion);
 
     const duracionFinal =
-      Number.isFinite(
-        duracionNumero
-      ) &&
+      Number.isFinite(duracionNumero) &&
       duracionNumero > 0
-
-        ? Math.round(
-            duracionNumero
-          )
-
+        ? Math.round(duracionNumero)
         : null;
 
-    console.log(
-      "⏱️ Duración RH recibida:",
-      {
+    // ==================================================
+    // INICIAR TRANSACCIÓN
+    // ==================================================
 
-        original:
-          duracion,
+    connection =
+      await pool.getConnection();
 
-        guardada:
-          duracionFinal
-      }
+    await connection.beginTransaction();
+
+    transaccionIniciada = true;
+
+    // ==================================================
+    // BLOQUEAR ORGANIZACIÓN
+    // EVITA CARGAS SIMULTÁNEAS QUE EXCEDAN EL LÍMITE
+    // ==================================================
+
+    await bloquearOrganizacion(
+      connection,
+      idOrganizacion
     );
 
     // ==================================================
-    // INSERTAR EN videos_entrevista_rh
+    // VOLVER A VALIDAR ACCESO
     // ==================================================
 
-    const [result] =
-      await pool.query(
-        `
-          INSERT INTO videos_entrevista_rh
-          (
-            id_prospecto,
-            id_entrevista,
-            id_usuario_registro,
-
-            ruta_video,
-
-            tipo,
-            descripcion,
-            duracion_segundos,
-            formato,
-
-            transcripcion_estado,
-
-            fecha_subida
-          )
-
-          VALUES
-          (
-            ?,
-            ?,
-            ?,
-            ?,
-            ?,
-            ?,
-            ?,
-            ?,
-            'pendiente',
-            NOW()
-          )
-        `,
-        [
-          idProspecto,
-
-          idEntrevista,
-
-          idUsuario,
-
-          ruta,
-
-          tipoFinal,
-
-          descripcion ||
-            "Grabación de entrevista RH",
-
-          duracionFinal,
-
-          formato
-        ]
+    const accesoActual =
+      await validarAccesoEntrevistaRH(
+        idProspecto,
+        idEntrevista,
+        req.user,
+        connection
       );
 
-    idVideoCreado =
-      result.insertId;
-
-    // ==================================================
-    // REGISTRAR EN almacenamiento_archivos
-    // ==================================================
-
-    const registroAlmacenamiento =
-      await registrarArchivoAlmacenamiento({
-
-        idOrganizacion,
-
-        idUsuario,
-
-        modulo:
-          "rh",
-
-        tipoArchivo:
-          tipoFinal,
-
-        nombreOriginal:
-          req.file
-            .originalname ||
-          null,
-
-        nombreGuardado:
-          req.file
-            .filename ||
-          null,
-
-        rutaArchivo:
-          ruta,
-
-        mimeType:
-          formato,
-
-        tamanoBytes:
-          tamanoArchivo
-      });
-
-    // ==================================================
-    // VALIDAR REGISTRO DE ALMACENAMIENTO
-    // ==================================================
+    if (!accesoActual.ok) {
+      throw crearError(
+        accesoActual.message,
+        accesoActual.status
+      );
+    }
 
     if (
-      !registroAlmacenamiento
-        ?.ok
+      Number(accesoActual.contexto?.idOrganizacion) !==
+      idOrganizacion
     ) {
+      throw crearError(
+        "La organización de la entrevista cambió.",
+        409
+      );
+    }
 
-      await pool.query(
-        `
-          DELETE FROM
-            videos_entrevista_rh
+    // ==================================================
+    // VALIDAR ALMACENAMIENTO BASE + ADICIONAL
+    // ==================================================
 
-          WHERE
-            id_video_rh = ?
-        `,
-        [
-          idVideoCreado
-        ]
+    const validacion =
+      await validarCapacidadAlmacenamiento(
+        idOrganizacion,
+        tamanoArchivo,
+        connection
       );
 
-      idVideoCreado =
-        null;
+    if (!validacion.ok) {
+
+      const resumen =
+        validacion.almacenamiento ||
+        await obtenerResumenAlmacenamiento(
+          idOrganizacion,
+          connection
+        );
+
+      const status =
+        !resumen.suscripcion_activa
+          ? 403
+          : 413;
+
+      await connection.rollback();
+
+      transaccionIniciada = false;
 
       await borrarArchivoFisico(
         rutaFisicaSubida
       );
 
-      return res
-        .status(
-          500
-        )
-        .json({
+      return res.status(status).json({
+        success: false,
 
-          success:
-            false,
+        codigo:
+          validacion.codigo ||
+          "ALMACENAMIENTO_INSUFICIENTE",
 
-          message:
-            "No fue posible registrar el espacio utilizado por la grabación RH."
-        });
+        message:
+          validacion.message ||
+          "No tienes suficiente almacenamiento disponible.",
+
+        almacenamiento: {
+          ...respuestaAlmacenamiento(resumen),
+
+          archivo_mb:
+            convertirMb(tamanoArchivo)
+        }
+      });
     }
 
     // ==================================================
-    // GUARDAR ID DEL REGISTRO
+    // INSERTAR GRABACIÓN RH
     // ==================================================
 
-    idRegistroAlmacenamiento =
-      Number(
+    const [result] = await connection.query(
+      `
+        INSERT INTO videos_entrevista_rh
+        (
+          id_prospecto,
+          id_entrevista,
+          id_usuario_registro,
+          ruta_video,
+          tipo,
+          descripcion,
+          duracion_segundos,
+          formato,
+          transcripcion_estado,
+          fecha_subida
+        )
+        VALUES
+        (
+          ?,
+          ?,
+          ?,
+          ?,
+          ?,
+          ?,
+          ?,
+          ?,
+          'pendiente',
+          NOW()
+        )
+      `,
+      [
+        idProspecto,
+        idEntrevista,
+        idUsuario,
+        ruta,
+        tipoFinal,
+        descripcion || "Grabación de entrevista RH",
+        duracionFinal,
+        formato
+      ]
+    );
 
-        registroAlmacenamiento
-          ?.id_registro ||
+    const idVideoCreado =
+      result.insertId;
 
-        registroAlmacenamiento
-          ?.idRegistro ||
+    // ==================================================
+    // REGISTRAR ALMACENAMIENTO
+    // UTILIZANDO LA MISMA TRANSACCIÓN
+    // ==================================================
 
-        0
-
-      ) || null;
-
-    console.log(
-      "✅ Almacenamiento RH registrado:",
-      {
-
-        id_organizacion:
+    const registroAlmacenamiento =
+      await registrarArchivoAlmacenamiento(
+        {
           idOrganizacion,
-
-        id_usuario:
           idUsuario,
 
-        modulo:
-          "rh",
+          modulo: "rh",
 
-        tipo_archivo:
-          tipoFinal,
+          tipoArchivo: tipoFinal,
 
-        tamano_bytes:
-          tamanoArchivo,
+          nombreOriginal:
+            req.file.originalname || null,
 
-        ruta_archivo:
-          ruta
-      }
-    );
+          nombreGuardado,
+
+          rutaArchivo: ruta,
+
+          mimeType: formato,
+
+          tamanoBytes: tamanoArchivo
+        },
+        connection
+      );
+
+    if (!registroAlmacenamiento?.ok) {
+      throw crearError(
+        "No fue posible registrar el espacio utilizado por la grabación RH.",
+        500
+      );
+    }
 
     // ==================================================
     // ACTUALIZAR ENTREVISTA
     // ==================================================
 
-    await pool.query(
+    await connection.query(
       `
         UPDATE entrevistas_prospectos
 
@@ -1279,58 +885,55 @@ export async function subirArchivoEntrevistaRH(
           grabacion_url = ?,
           actualizado_en = NOW()
 
-        WHERE
-          id_entrevista = ?
+        WHERE id_entrevista = ?
 
           AND id_prospecto = ?
       `,
       [
         ruta,
-
         idEntrevista,
-
         idProspecto
       ]
     );
 
     // ==================================================
-    // ALMACENAMIENTO ACTUAL
+    // OBTENER ALMACENAMIENTO ACTUALIZADO
     // ==================================================
 
     const almacenamientoActual =
-      await obtenerAlmacenamientoUsado(
-        idOrganizacion
+      await obtenerResumenAlmacenamiento(
+        idOrganizacion,
+        connection
       );
 
     // ==================================================
-    // LOG
+    // CONFIRMAR TRANSACCIÓN
     // ==================================================
+
+    commitIntentado = true;
+
+    await connection.commit();
+
+    confirmado = true;
+
+    transaccionIniciada = false;
 
     console.log(
       "✅ Grabación RH guardada:",
       {
-
-        id_video_rh:
-          result.insertId,
-
-        id_organizacion:
-          idOrganizacion,
-
-        id_usuario:
-          idUsuario,
-
-        tipo:
-          tipoFinal,
-
+        id_video_rh: idVideoCreado,
+        id_organizacion: idOrganizacion,
+        id_usuario: idUsuario,
+        tipo: tipoFinal,
         formato,
-
-        duracion:
-          duracionFinal,
-
-        tamano_bytes:
-          tamanoArchivo,
-
-        ruta
+        duracion: duracionFinal,
+        tamano_bytes: tamanoArchivo,
+        almacenamiento_base_mb:
+          almacenamientoActual.base_mb,
+        almacenamiento_adicional_mb:
+          almacenamientoActual.adicional_mb,
+        almacenamiento_limite_mb:
+          almacenamientoActual.limite_mb
       }
     );
 
@@ -1338,93 +941,47 @@ export async function subirArchivoEntrevistaRH(
     // RESPUESTA
     // ==================================================
 
-    return res
-      .status(
-        201
-      )
-      .json({
+    return res.status(201).json({
+      success: true,
 
-        success:
-          true,
+      message:
+        "✅ Grabación RH guardada correctamente",
 
-        message:
-          "✅ Grabación RH guardada correctamente",
+      id_video: idVideoCreado,
 
-        id_video:
-          result.insertId,
+      id_video_rh: idVideoCreado,
 
-        id_video_rh:
-          result.insertId,
+      id_prospecto: idProspecto,
 
-        id_prospecto:
-          idProspecto,
+      id_entrevista: idEntrevista,
 
-        id_entrevista:
-          idEntrevista,
+      id_usuario: idUsuario,
 
-        id_usuario:
-          idUsuario,
+      id_organizacion: idOrganizacion,
 
-        id_organizacion:
-          idOrganizacion,
+      ruta,
 
-        ruta,
+      grabacion_url: ruta,
 
-        grabacion_url:
-          ruta,
+      tipo: tipoFinal,
 
-        tipo:
-          tipoFinal,
+      formato,
 
-        formato,
+      duracion: duracionFinal,
 
-        duracion:
-          duracionFinal,
+      duracion_segundos: duracionFinal,
 
-        duracion_segundos:
-          duracionFinal,
+      tamano_bytes: tamanoArchivo,
 
-        tamano_bytes:
-          tamanoArchivo,
+      tamano_mb: convertirMb(tamanoArchivo),
 
-        tamano_mb:
-          Number(
-            (
-              tamanoArchivo /
-              1024 /
-              1024
-            ).toFixed(
-              2
-            )
-          ),
+      almacenamiento:
+        respuestaAlmacenamiento(
+          almacenamientoActual
+        ),
 
-        almacenamiento: {
-
-          plan:
-            validacionEspacio
-              .plan
-              ?.plan_nombre ||
-            null,
-
-          limite_mb:
-            Number(
-              validacionEspacio
-                .plan
-                ?.almacenamiento_mb ||
-              0
-            ),
-
-          usado_mb:
-            Number(
-              almacenamientoActual
-                ?.mb_usados ||
-              0
-            )
-        },
-
-        transcripcion_estado:
-          "pendiente"
-      });
+      transcripcion_estado: "pendiente"
+    });
 
   } catch (err) {
 
@@ -1434,82 +991,67 @@ export async function subirArchivoEntrevistaRH(
     );
 
     // ==================================================
-    // LIMPIAR REGISTRO DE ALMACENAMIENTO
+    // REVERTIR TRANSACCIÓN
     // ==================================================
 
     if (
-      idRegistroAlmacenamiento
+      connection &&
+      transaccionIniciada &&
+      !confirmado
     ) {
-
       try {
+        await connection.rollback();
 
-        await eliminarRegistroAlmacenamiento(
-          idRegistroAlmacenamiento
+      } catch (errorRollback) {
+        console.error(
+          "❌ Error al revertir grabación RH:",
+          errorRollback
         );
-
-      } catch {}
-    }
-
-    // ==================================================
-    // LIMPIAR videos_entrevista_rh
-    // ==================================================
-
-    if (
-      idVideoCreado
-    ) {
-
-      try {
-
-        await pool.query(
-          `
-            DELETE FROM
-              videos_entrevista_rh
-
-            WHERE
-              id_video_rh = ?
-          `,
-          [
-            idVideoCreado
-          ]
-        );
-
-      } catch {}
+      }
     }
 
     // ==================================================
     // LIMPIAR ARCHIVO FÍSICO
+    //
+    // Si el resultado del COMMIT es incierto,
+    // conservar el archivo para evitar perder datos.
     // ==================================================
 
     if (
-      req.file?.path
+      !confirmado &&
+      !commitIntentado &&
+      rutaFisicaSubida
     ) {
-
       await borrarArchivoFisico(
-        req.file.path
+        rutaFisicaSubida
       );
     }
 
-    return res
-      .status(
-        500
-      )
-      .json({
+    const status =
+      Number(err.status) >= 400 &&
+      Number(err.status) <= 599
+        ? Number(err.status)
+        : 500;
 
-        success:
-          false,
+    return res.status(status).json({
+      success: false,
 
-        message:
-          "Error al subir la grabación de la entrevista RH",
+      message:
+        status === 500
+          ? "Error al subir la grabación de la entrevista RH"
+          : err.message,
 
-        error:
-          process.env
-            .NODE_ENV ===
-          "development"
+      error:
+        process.env.NODE_ENV === "development"
+          ? err.message
+          : undefined
+    });
 
-            ? err.message
+  } finally {
 
-            : undefined
-      });
+    if (connection) {
+      connection.release();
+    }
   }
 }
 
@@ -1528,45 +1070,25 @@ export async function obtenerArchivosEntrevistaRH(
   try {
 
     const idProspecto =
-      Number(
-        req.params
-          .idProspecto
-      );
+      Number(req.params.idProspecto);
 
     const idEntrevista =
-      Number(
-        req.params
-          .idEntrevista
-      );
+      Number(req.params.idEntrevista);
 
     // ==================================================
-    // VALIDAR IDS
+    // VALIDAR IDENTIFICADORES
     // ==================================================
 
     if (
-      !Number.isInteger(
-        idProspecto
-      ) ||
+      !Number.isInteger(idProspecto) ||
       idProspecto <= 0 ||
-
-      !Number.isInteger(
-        idEntrevista
-      ) ||
+      !Number.isInteger(idEntrevista) ||
       idEntrevista <= 0
     ) {
-
-      return res
-        .status(
-          400
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "Identificador inválido"
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Identificador inválido"
+      });
     }
 
     // ==================================================
@@ -1580,89 +1102,66 @@ export async function obtenerArchivosEntrevistaRH(
         req.user
       );
 
-    if (
-      !acceso.ok
-    ) {
-
-      return res
-        .status(
-          acceso.status
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            acceso.message
-        });
+    if (!acceso.ok) {
+      return res.status(acceso.status).json({
+        success: false,
+        message: acceso.message
+      });
     }
 
     // ==================================================
     // CONSULTAR GRABACIONES
     // ==================================================
 
-    const [rows] =
-      await pool.query(
-        `
-          SELECT
+    const [rows] = await pool.query(
+      `
+        SELECT
+          id_video_rh,
+          id_prospecto,
+          id_entrevista,
+          id_usuario_registro,
+          ruta_video,
+          tipo,
+          descripcion,
+          duracion_segundos,
+          formato,
+          transcripcion,
+          transcripcion_estado,
+          transcripcion_fecha,
+          transcripcion_modelo,
+          fecha_subida
 
-            id_video_rh,
-            id_prospecto,
-            id_entrevista,
-            id_usuario_registro,
+        FROM videos_entrevista_rh
 
-            ruta_video,
+        WHERE id_prospecto = ?
 
-            tipo,
-            descripcion,
-            duracion_segundos,
-            formato,
+          AND id_entrevista = ?
 
-            transcripcion,
-            transcripcion_estado,
-            transcripcion_fecha,
-            transcripcion_modelo,
+        ORDER BY
+          fecha_subida DESC,
+          id_video_rh DESC
+      `,
+      [
+        idProspecto,
+        idEntrevista
+      ]
+    );
 
-            fecha_subida
-
-          FROM videos_entrevista_rh
-
-          WHERE
-            id_prospecto = ?
-
-            AND id_entrevista = ?
-
-          ORDER BY
-
-            fecha_subida DESC,
-
-            id_video_rh DESC
-        `,
-        [
-          idProspecto,
-
-          idEntrevista
-        ]
-      );
+    // ==================================================
+    // RESPUESTA
+    // ==================================================
 
     return res.json({
-
-      success:
-        true,
+      success: true,
 
       prospecto: {
-
-        id_prospecto:
-          idProspecto,
+        id_prospecto: idProspecto,
 
         nombre:
-          acceso.entrevista
-            .nombre,
+          acceso.entrevista.nombre,
 
         id_mirror:
-          acceso.entrevista
-            .id_mirror
+          acceso.entrevista.id_mirror
       },
 
       entrevista:
@@ -1679,27 +1178,17 @@ export async function obtenerArchivosEntrevistaRH(
       err
     );
 
-    return res
-      .status(
-        500
-      )
-      .json({
+    return res.status(500).json({
+      success: false,
 
-        success:
-          false,
+      message:
+        "Error al obtener las grabaciones de la entrevista RH",
 
-        message:
-          "Error al obtener las grabaciones de la entrevista RH",
-
-        error:
-          process.env
-            .NODE_ENV ===
-          "development"
-
-            ? err.message
-
-            : undefined
-      });
+      error:
+        process.env.NODE_ENV === "development"
+          ? err.message
+          : undefined
+    });
   }
 }
 
@@ -1716,33 +1205,22 @@ export async function transcribirArchivoEntrevistaRH(
 ) {
 
   const idVideo =
-    Number(
-      req.params.id
-    );
+    Number(req.params.id);
+
+  let transcripcionIniciada = false;
 
   // ==================================================
   // VALIDAR ID
   // ==================================================
 
   if (
-    !Number.isInteger(
-      idVideo
-    ) ||
+    !Number.isInteger(idVideo) ||
     idVideo <= 0
   ) {
-
-    return res
-      .status(
-        400
-      )
-      .json({
-
-        success:
-          false,
-
-        message:
-          "ID de archivo inválido"
-      });
+    return res.status(400).json({
+      success: false,
+      message: "ID de archivo inválido"
+    });
   }
 
   try {
@@ -1751,55 +1229,35 @@ export async function transcribirArchivoEntrevistaRH(
     // OBTENER ARCHIVO
     // ==================================================
 
-    const [rows] =
-      await pool.query(
-        `
-          SELECT
+    const [rows] = await pool.query(
+      `
+        SELECT
+          id_video_rh,
+          id_prospecto,
+          id_entrevista,
+          ruta_video,
+          tipo,
+          formato,
+          transcripcion,
+          transcripcion_estado
 
-            id_video_rh,
-            id_prospecto,
-            id_entrevista,
+        FROM videos_entrevista_rh
 
-            ruta_video,
+        WHERE id_video_rh = ?
 
-            tipo,
-            formato,
+        LIMIT 1
+      `,
+      [idVideo]
+    );
 
-            transcripcion,
-            transcripcion_estado
-
-          FROM videos_entrevista_rh
-
-          WHERE
-            id_video_rh = ?
-
-          LIMIT 1
-        `,
-        [
-          idVideo
-        ]
-      );
-
-    if (
-      !rows.length
-    ) {
-
-      return res
-        .status(
-          404
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "Grabación RH no encontrada"
-        });
+    if (!rows.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Grabación RH no encontrada"
+      });
     }
 
-    const archivo =
-      rows[0];
+    const archivo = rows[0];
 
     // ==================================================
     // VALIDAR ACCESO
@@ -1812,133 +1270,85 @@ export async function transcribirArchivoEntrevistaRH(
         req.user
       );
 
-    if (
-      !acceso.ok
-    ) {
-
-      return res
-        .status(
-          acceso.status
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            acceso.message
-        });
+    if (!acceso.ok) {
+      return res.status(acceso.status).json({
+        success: false,
+        message: acceso.message
+      });
     }
 
     const idUsuario =
-      Number(
-        acceso.contexto
-          ?.idUsuario
-      ) || null;
+      Number(acceso.contexto?.idUsuario) || null;
 
     const idOrganizacion =
-      Number(
-        acceso.contexto
-          ?.idOrganizacion
-      ) || null;
+      Number(acceso.contexto?.idOrganizacion) || null;
+
+    if (!idUsuario || !idOrganizacion) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "No fue posible identificar el contexto de consumo de IA."
+      });
+    }
 
     console.log(
       "🤖 Contexto IA RH:",
       {
-        id_usuario:
-          idUsuario,
-
-        id_organizacion:
-          idOrganizacion
+        id_usuario: idUsuario,
+        id_organizacion: idOrganizacion
       }
     );
 
     // ==================================================
-    // TIPO DE ARCHIVO
+    // IDENTIFICAR TIPO DE ARCHIVO
     // ==================================================
 
     const tipoArchivo =
-      String(
-        archivo.tipo ||
-        ""
-      )
+      String(archivo.tipo || "")
+        .trim()
+        .toLowerCase();
+
+    const formatoOriginal =
+      String(archivo.formato || "")
         .trim()
         .toLowerCase();
 
     const esAudio =
-      tipoArchivo ===
-        "audio" ||
-
+      tipoArchivo === "audio" ||
       (
-        tipoArchivo !==
-          "video" &&
-
-        String(
-          archivo.formato ||
-          ""
-        )
-          .toLowerCase()
-          .startsWith(
-            "audio/"
-          )
+        tipoArchivo !== "video" &&
+        formatoOriginal.startsWith("audio/")
       );
 
     const esVideo =
-      tipoArchivo ===
-        "video" ||
-
+      tipoArchivo === "video" ||
       (
-        tipoArchivo !==
-          "audio" &&
-
-        String(
-          archivo.formato ||
-          ""
-        )
-          .toLowerCase()
-          .startsWith(
-            "video/"
-          )
+        tipoArchivo !== "audio" &&
+        formatoOriginal.startsWith("video/")
       );
 
-    if (
-      !esAudio &&
-      !esVideo
-    ) {
+    if (!esAudio && !esVideo) {
+      return res.status(400).json({
+        success: false,
 
-      return res
-        .status(
-          400
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "Este archivo no es una grabación de audio o video"
-        });
+        message:
+          "Este archivo no es una grabación de audio o video"
+      });
     }
 
     // ==================================================
     // SI YA EXISTE TRANSCRIPCIÓN
+    // NO VOLVER A CONSUMIR IA
     // ==================================================
 
     if (
       archivo.transcripcion &&
-
-      String(
-        archivo.transcripcion
-      ).trim()
+      String(archivo.transcripcion).trim()
     ) {
-
       return res.json({
+        success: true,
 
-        success:
-          true,
-
-        ya_existia:
-          true,
+        ya_existia: true,
 
         id_video:
           archivo.id_video_rh,
@@ -1958,39 +1368,22 @@ export async function transcribirArchivoEntrevistaRH(
     }
 
     // ==================================================
-    // RUTA FÍSICA
+    // OBTENER RUTA FÍSICA
     // ==================================================
 
-    const rutaRelativa =
-      String(
-        archivo.ruta_video ||
-        ""
-      )
-        .replace(
-          /^\/+/,
-          ""
-        );
+    const rutaFisica =
+      obtenerRutaFisica(
+        archivo.ruta_video
+      );
 
-    if (
-      !rutaRelativa
-    ) {
+    const informacionArchivo =
+      await fs.stat(rutaFisica);
 
+    if (!informacionArchivo.isFile()) {
       throw new Error(
-        "La grabación RH no tiene una ruta de archivo válida"
+        "La grabación RH no es un archivo válido"
       );
     }
-
-    const rutaFisica =
-      path.resolve(
-        __dirname,
-        "..",
-        rutaRelativa
-      );
-
-    console.log(
-      "🎙️ Grabación RH a transcribir:",
-      rutaFisica
-    );
 
     // ==================================================
     // NORMALIZAR MIME PARA IA
@@ -1998,9 +1391,7 @@ export async function transcribirArchivoEntrevistaRH(
 
     const mimeType =
       normalizarMimeGrabacion({
-
-        mime:
-          archivo.formato,
+        mime: archivo.formato,
 
         nombreArchivo:
           archivo.ruta_video,
@@ -2014,98 +1405,66 @@ export async function transcribirArchivoEntrevistaRH(
     console.log(
       "📦 MIME RH preparado para IA:",
       {
-
-        original:
-          archivo.formato,
-
-        normalizado:
-          mimeType,
-
-        tipo:
-          archivo.tipo,
-
-        archivo:
-          archivo.ruta_video
+        original: archivo.formato,
+        normalizado: mimeType,
+        tipo: archivo.tipo
       }
     );
 
     // ==================================================
-    // CORREGIR MIME EN BD SI ES NECESARIO
+    // MARCAR PROCESANDO
+    //
+    // EVITA DOS TRANSCRIPCIONES SIMULTÁNEAS
     // ==================================================
 
-    if (
-      mimeType !==
-
-      String(
-        archivo.formato ||
-        ""
-      )
-        .trim()
-        .toLowerCase()
-    ) {
-
+    const [actualizacion] =
       await pool.query(
         `
           UPDATE videos_entrevista_rh
 
           SET
-            formato = ?
+            formato = ?,
+            transcripcion_estado = 'procesando'
 
-          WHERE
-            id_video_rh = ?
+          WHERE id_video_rh = ?
+
+            AND (
+              transcripcion_estado IS NULL
+              OR transcripcion_estado <> 'procesando'
+            )
+
+            AND (
+              transcripcion IS NULL
+              OR TRIM(transcripcion) = ''
+            )
         `,
         [
           mimeType,
-
           idVideo
         ]
       );
 
-      console.log(
-        "🔧 MIME RH corregido en BD:",
-        {
+    if (!actualizacion.affectedRows) {
 
-          id_video_rh:
-            idVideo,
+      return res.status(409).json({
+        success: false,
 
-          anterior:
-            archivo.formato,
+        message:
+          "La grabación está siendo transcrita, ya fue procesada o no está disponible.",
 
-          nuevo:
-            mimeType
-        }
-      );
+        id_video_rh: idVideo
+      });
     }
 
-    // ==================================================
-    // MARCAR PROCESANDO
-    // ==================================================
-
-    await pool.query(
-      `
-        UPDATE videos_entrevista_rh
-
-        SET
-          transcripcion_estado =
-            'procesando'
-
-        WHERE
-          id_video_rh = ?
-      `,
-      [
-        idVideo
-      ]
-    );
+    transcripcionIniciada = true;
 
     // ==================================================
-    // TRANSCRIBIR
+    // TRANSCRIBIR AUDIO O VIDEO
     // ==================================================
 
     let resultado;
 
-    if (
-      esAudio
-    ) {
+    if (esAudio) {
 
       console.log(
         "🎙️ Enviando audio RH a transcripción..."
@@ -2116,7 +1475,6 @@ export async function transcribirArchivoEntrevistaRH(
           rutaFisica,
           {
             idOrganizacion,
-
             idUsuario
           }
         );
@@ -2124,14 +1482,7 @@ export async function transcribirArchivoEntrevistaRH(
     } else {
 
       console.log(
-        "🎥 Enviando videollamada RH a transcripción...",
-        {
-          mimeType,
-
-          idOrganizacion,
-
-          idUsuario
-        }
+        "🎥 Enviando videollamada RH a transcripción..."
       );
 
       resultado =
@@ -2140,7 +1491,6 @@ export async function transcribirArchivoEntrevistaRH(
           mimeType,
           {
             idOrganizacion,
-
             idUsuario
           }
         );
@@ -2150,24 +1500,16 @@ export async function transcribirArchivoEntrevistaRH(
     // VALIDAR RESULTADO
     // ==================================================
 
-    if (
-      !resultado?.texto
-    ) {
-
+    if (!resultado?.texto) {
       throw new Error(
         "El servicio de transcripción no devolvió texto"
       );
     }
 
     const transcripcion =
-      String(
-        resultado.texto
-      ).trim();
+      String(resultado.texto).trim();
 
-    if (
-      !transcripcion
-    ) {
-
+    if (!transcripcion) {
       throw new Error(
         "La transcripción recibida está vacía"
       );
@@ -2177,92 +1519,102 @@ export async function transcribirArchivoEntrevistaRH(
     // GUARDAR TRANSCRIPCIÓN
     // ==================================================
 
-    await pool.query(
-      `
-        UPDATE videos_entrevista_rh
+    const connection =
+      await pool.getConnection();
 
-        SET
-          transcripcion = ?,
+    try {
 
-          transcripcion_estado =
-            'completada',
+      await connection.beginTransaction();
 
-          transcripcion_fecha =
-            NOW(),
+      await bloquearOrganizacion(
+        connection,
+        idOrganizacion
+      );
 
-          transcripcion_modelo = ?,
+      const [actualizado] =
+        await connection.query(
+          `
+            UPDATE videos_entrevista_rh
 
-          formato = ?
+            SET
+              transcripcion = ?,
+              transcripcion_estado = 'completada',
+              transcripcion_fecha = NOW(),
+              transcripcion_modelo = ?,
+              formato = ?
 
-        WHERE
-          id_video_rh = ?
-      `,
-      [
-        transcripcion,
+            WHERE id_video_rh = ?
 
-        resultado.modelo ||
-          null,
+              AND transcripcion_estado = 'procesando'
+          `,
+          [
+            transcripcion,
+            resultado.modelo || null,
+            mimeType,
+            idVideo
+          ]
+        );
 
-        mimeType,
+      if (!actualizado.affectedRows) {
+        throw crearError(
+          "La grabación ya no está disponible.",
+          409
+        );
+      }
 
-        idVideo
-      ]
-    );
+      // ==================================================
+      // GUARDAR TAMBIÉN EN ENTREVISTA
+      // ==================================================
 
-    // ==================================================
-    // GUARDAR TAMBIÉN EN ENTREVISTA
-    // ==================================================
+      await connection.query(
+        `
+          UPDATE entrevistas_prospectos
 
-    await pool.query(
-      `
-        UPDATE entrevistas_prospectos
+          SET
+            transcripcion = ?,
+            actualizado_en = NOW()
 
-        SET
-          transcripcion = ?,
+          WHERE id_entrevista = ?
 
-          actualizado_en =
-            NOW()
+            AND id_prospecto = ?
+        `,
+        [
+          transcripcion,
+          archivo.id_entrevista,
+          archivo.id_prospecto
+        ]
+      );
 
-        WHERE
-          id_entrevista = ?
+      await connection.commit();
 
-          AND id_prospecto = ?
-      `,
-      [
-        transcripcion,
+      transcripcionIniciada = false;
 
-        archivo.id_entrevista,
+    } catch (error) {
 
-        archivo.id_prospecto
-      ]
-    );
+      try {
+        await connection.rollback();
+      } catch (errorRollback) {
+        console.error(
+          "❌ Error al revertir transcripción RH:",
+          errorRollback
+        );
+      }
 
-    // ==================================================
-    // LOG
-    // ==================================================
+      throw error;
+
+    } finally {
+      connection.release();
+    }
 
     console.log(
       "✅ Transcripción RH completada:",
       {
-
-        id_video_rh:
-          idVideo,
-
-        id_usuario:
-          idUsuario,
-
-        id_organizacion:
-          idOrganizacion,
-
-        caracteres:
-          transcripcion.length,
-
-        modelo:
-          resultado.modelo ||
-          null,
-
-        formato:
-          mimeType
+        id_video_rh: idVideo,
+        id_usuario: idUsuario,
+        id_organizacion: idOrganizacion,
+        caracteres: transcripcion.length,
+        modelo: resultado.modelo || null,
+        formato: mimeType
       }
     );
 
@@ -2271,16 +1623,11 @@ export async function transcribirArchivoEntrevistaRH(
     // ==================================================
 
     return res.json({
+      success: true,
 
-      success:
-        true,
-
-      message:
-        esAudio
-
-          ? "✅ Audio RH transcrito correctamente"
-
-          : "✅ Videollamada RH transcrita correctamente",
+      message: esAudio
+        ? "✅ Audio RH transcrito correctamente"
+        : "✅ Videollamada RH transcrita correctamente",
 
       id_video:
         archivo.id_video_rh,
@@ -2309,8 +1656,7 @@ export async function transcribirArchivoEntrevistaRH(
       transcripcion,
 
       modelo:
-        resultado.modelo ||
-        null
+        resultado.modelo || null
     });
 
   } catch (err) {
@@ -2321,121 +1667,88 @@ export async function transcribirArchivoEntrevistaRH(
     );
 
     // ==================================================
-    // MARCAR ERROR
+    // MARCAR ERROR SOLO SI INICIAMOS EL PROCESO
     // ==================================================
 
-    try {
+    if (transcripcionIniciada) {
 
-      await pool.query(
-        `
-          UPDATE videos_entrevista_rh
+      try {
 
-          SET
-            transcripcion_estado =
-              'error'
+        await pool.query(
+          `
+            UPDATE videos_entrevista_rh
 
-          WHERE
-            id_video_rh = ?
-        `,
-        [
-          idVideo
-        ]
-      );
+            SET transcripcion_estado = 'error'
 
-    } catch (
-      errorActualizandoEstado
-    ) {
+            WHERE id_video_rh = ?
 
-      console.error(
-        "❌ No se pudo marcar transcripción RH como error:",
-        errorActualizandoEstado
-      );
+              AND transcripcion_estado = 'procesando'
+          `,
+          [idVideo]
+        );
+
+      } catch (errorActualizandoEstado) {
+
+        console.error(
+          "❌ No se pudo marcar transcripción RH como error:",
+          errorActualizandoEstado
+        );
+      }
     }
 
     // ==================================================
-    // LÍMITE IA
+    // VALIDAR LÍMITE IA
     // ==================================================
 
     const esLimiteIA =
+      Number(err?.status) === 429 ||
 
-      Number(
-        err?.status
-      ) === 429 ||
+      String(err?.message || "")
+        .includes("429") ||
 
-      String(
-        err?.message ||
-        ""
-      )
-        .includes(
-          "429"
-        ) ||
-
-      String(
-        err?.message ||
-        ""
-      )
+      String(err?.message || "")
         .toLowerCase()
-        .includes(
-          "quota"
-        );
+        .includes("quota");
 
-    if (
-      esLimiteIA
-    ) {
+    if (esLimiteIA) {
 
-      return res
-        .status(
-          429
-        )
-        .json({
+      return res.status(429).json({
+        success: false,
 
-          success:
-            false,
-
-          code:
-            "AI_QUOTA_LIMIT",
-
-          message:
-            "El servicio de IA alcanzó temporalmente su límite de uso. La grabación quedó guardada correctamente y podrás intentar transcribirla nuevamente.",
-
-          id_video_rh:
-            idVideo,
-
-          error:
-            process.env
-              .NODE_ENV ===
-            "development"
-
-              ? err.message
-
-              : undefined
-        });
-    }
-
-    return res
-      .status(
-        500
-      )
-      .json({
-
-        success:
-          false,
+        code: "AI_QUOTA_LIMIT",
 
         message:
-          "Error al transcribir la grabación RH",
+          "El servicio de IA alcanzó temporalmente su límite de uso. La grabación quedó guardada correctamente y podrás intentar transcribirla nuevamente.",
 
-        id_video_rh:
-          idVideo,
+        id_video_rh: idVideo,
 
         error:
-          process.env
-            .NODE_ENV ===
-          "development"
-
+          process.env.NODE_ENV === "development"
             ? err.message
-
             : undefined
       });
+    }
+
+    const status =
+      Number(err.status) === 409
+        ? 409
+        : 500;
+
+    return res.status(status).json({
+      success: false,
+
+      message:
+        status === 409
+          ? err.message
+          : "Error al transcribir la grabación RH",
+
+      id_video_rh: idVideo,
+
+      error:
+        process.env.NODE_ENV === "development"
+          ? err.message
+          : undefined
+    });
   }
 }
 
@@ -2452,33 +1765,26 @@ export async function eliminarArchivoEntrevistaRH(
 ) {
 
   const idVideo =
-    Number(
-      req.params.id
-    );
+    Number(req.params.id);
+
+  let connection = null;
+
+  let transaccionIniciada = false;
+
+  let confirmado = false;
 
   // ==================================================
   // VALIDAR ID
   // ==================================================
 
   if (
-    !Number.isInteger(
-      idVideo
-    ) ||
+    !Number.isInteger(idVideo) ||
     idVideo <= 0
   ) {
-
-    return res
-      .status(
-        400
-      )
-      .json({
-
-        success:
-          false,
-
-        message:
-          "ID de archivo inválido"
-      });
+    return res.status(400).json({
+      success: false,
+      message: "ID de archivo inválido"
+    });
   }
 
   try {
@@ -2487,49 +1793,32 @@ export async function eliminarArchivoEntrevistaRH(
     // OBTENER ARCHIVO
     // ==================================================
 
-    const [rows] =
-      await pool.query(
-        `
-          SELECT
+    const [rows] = await pool.query(
+      `
+        SELECT
+          id_video_rh,
+          id_prospecto,
+          id_entrevista,
+          ruta_video,
+          transcripcion_estado
 
-            id_video_rh,
-            id_prospecto,
-            id_entrevista,
+        FROM videos_entrevista_rh
 
-            ruta_video
+        WHERE id_video_rh = ?
 
-          FROM videos_entrevista_rh
+        LIMIT 1
+      `,
+      [idVideo]
+    );
 
-          WHERE
-            id_video_rh = ?
-
-          LIMIT 1
-        `,
-        [
-          idVideo
-        ]
-      );
-
-    if (
-      !rows.length
-    ) {
-
-      return res
-        .status(
-          404
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            "Grabación RH no encontrada"
-        });
+    if (!rows.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Grabación RH no encontrada"
+      });
     }
 
-    const archivo =
-      rows[0];
+    const archivo = rows[0];
 
     // ==================================================
     // VALIDAR ACCESO
@@ -2542,33 +1831,145 @@ export async function eliminarArchivoEntrevistaRH(
         req.user
       );
 
+    if (!acceso.ok) {
+      return res.status(acceso.status).json({
+        success: false,
+        message: acceso.message
+      });
+    }
+
+    const idOrganizacion =
+      Number(acceso.contexto?.idOrganizacion) || null;
+
+    if (!idOrganizacion) {
+      throw crearError(
+        "No fue posible identificar la organización.",
+        403
+      );
+    }
+
+    const rutaFisica =
+      obtenerRutaFisica(
+        archivo.ruta_video
+      );
+
+    // ==================================================
+    // INICIAR TRANSACCIÓN
+    // ==================================================
+
+    connection =
+      await pool.getConnection();
+
+    await connection.beginTransaction();
+
+    transaccionIniciada = true;
+
+    // ==================================================
+    // BLOQUEAR ORGANIZACIÓN
+    // ==================================================
+
+    await bloquearOrganizacion(
+      connection,
+      idOrganizacion
+    );
+
+    // ==================================================
+    // VOLVER A VALIDAR ACCESO
+    // ==================================================
+
+    const accesoActual =
+      await validarAccesoEntrevistaRH(
+        archivo.id_prospecto,
+        archivo.id_entrevista,
+        req.user,
+        connection
+      );
+
+    if (!accesoActual.ok) {
+      throw crearError(
+        accesoActual.message,
+        accesoActual.status
+      );
+    }
+
     if (
-      !acceso.ok
+      Number(accesoActual.contexto?.idOrganizacion) !==
+      idOrganizacion
     ) {
-
-      return res
-        .status(
-          acceso.status
-        )
-        .json({
-
-          success:
-            false,
-
-          message:
-            acceso.message
-        });
+      throw crearError(
+        "La organización de la entrevista cambió.",
+        409
+      );
     }
 
     // ==================================================
-    // BUSCAR REGISTRO EN almacenamiento_archivos
+    // BLOQUEAR GRABACIÓN
+    // ==================================================
+
+    const [archivosActuales] =
+      await connection.query(
+        `
+          SELECT
+            id_video_rh,
+            id_prospecto,
+            id_entrevista,
+            ruta_video,
+            transcripcion_estado
+
+          FROM videos_entrevista_rh
+
+          WHERE id_video_rh = ?
+
+          FOR UPDATE
+        `,
+        [idVideo]
+      );
+
+    if (!archivosActuales.length) {
+      throw crearError(
+        "La grabación RH ya no está disponible.",
+        404
+      );
+    }
+
+    const archivoActual =
+      archivosActuales[0];
+
+    if (
+      archivoActual.ruta_video !== archivo.ruta_video ||
+      Number(archivoActual.id_prospecto) !==
+        Number(archivo.id_prospecto) ||
+      Number(archivoActual.id_entrevista) !==
+        Number(archivo.id_entrevista)
+    ) {
+      throw crearError(
+        "La grabación fue modificada durante la operación.",
+        409
+      );
+    }
+
+    // ==================================================
+    // NO ELIMINAR MIENTRAS SE TRANSCRIBE
+    // ==================================================
+
+    if (
+      archivoActual.transcripcion_estado ===
+      "procesando"
+    ) {
+      throw crearError(
+        "La grabación se está transcribiendo. Espera a que termine el proceso.",
+        409
+      );
+    }
+
+    // ==================================================
+    // BUSCAR REGISTRO DE ALMACENAMIENTO
     // ==================================================
 
     const [registrosAlmacenamiento] =
-      await pool.query(
+      await connection.query(
         `
           SELECT
-
             id_registro,
             id_organizacion,
             id_usuario,
@@ -2576,43 +1977,59 @@ export async function eliminarArchivoEntrevistaRH(
 
           FROM almacenamiento_archivos
 
-          WHERE
-            ruta_archivo = ?
+          WHERE ruta_archivo = ?
+
+            AND modulo = 'rh'
 
             AND activo = 1
 
-          ORDER BY
-            id_registro DESC
+          ORDER BY id_registro DESC
 
-          LIMIT 1
+          FOR UPDATE
         `,
         [
-          archivo.ruta_video
+          archivoActual.ruta_video
         ]
       );
 
+    // ==================================================
+    // VALIDAR PROPIEDAD DEL ALMACENAMIENTO
+    // ==================================================
+
+    if (
+      registrosAlmacenamiento.some(
+        registro =>
+          Number(registro.id_organizacion) !==
+          idOrganizacion
+      )
+    ) {
+      throw crearError(
+        "El registro de almacenamiento pertenece a otra organización.",
+        403
+      );
+    }
+
+    if (registrosAlmacenamiento.length > 1) {
+      throw crearError(
+        "Se encontraron registros de almacenamiento duplicados. Es necesario revisarlos.",
+        409
+      );
+    }
+
     const registroAlmacenamiento =
-      registrosAlmacenamiento.length
-
-        ? registrosAlmacenamiento[0]
-
-        : null;
+      registrosAlmacenamiento[0] || null;
 
     // ==================================================
-    // BORRAR videos_entrevista_rh
+    // ELIMINAR REGISTRO DE GRABACIÓN
     // ==================================================
 
-    await pool.query(
+    await connection.query(
       `
-        DELETE FROM
-          videos_entrevista_rh
+        DELETE FROM videos_entrevista_rh
 
-        WHERE
-          id_video_rh = ?
+        WHERE id_video_rh = ?
       `,
-      [
-        idVideo
-      ]
+      [idVideo]
     );
 
     // ==================================================
@@ -2620,183 +2037,113 @@ export async function eliminarArchivoEntrevistaRH(
     // ==================================================
 
     const [restantes] =
-      await pool.query(
+      await connection.query(
         `
           SELECT
-
             ruta_video,
             transcripcion
 
           FROM videos_entrevista_rh
 
-          WHERE
-            id_entrevista = ?
+          WHERE id_entrevista = ?
 
             AND id_prospecto = ?
 
           ORDER BY
-
             fecha_subida DESC,
-
             id_video_rh DESC
 
           LIMIT 1
         `,
         [
           archivo.id_entrevista,
-
           archivo.id_prospecto
         ]
       );
 
     const siguiente =
-      restantes[0] ||
-      null;
+      restantes[0] || null;
 
     // ==================================================
     // ACTUALIZAR ENTREVISTA
     // ==================================================
 
-    await pool.query(
+    await connection.query(
       `
         UPDATE entrevistas_prospectos
 
         SET
           grabacion_url = ?,
-
           transcripcion = ?,
+          actualizado_en = NOW()
 
-          actualizado_en =
-            NOW()
-
-        WHERE
-          id_entrevista = ?
+        WHERE id_entrevista = ?
 
           AND id_prospecto = ?
       `,
       [
-        siguiente
-          ?.ruta_video ||
-        null,
-
-        siguiente
-          ?.transcripcion ||
-        null,
-
+        siguiente?.ruta_video || null,
+        siguiente?.transcripcion || null,
         archivo.id_entrevista,
-
         archivo.id_prospecto
       ]
     );
 
     // ==================================================
-    // LIBERAR ESPACIO
+    // LIBERAR ALMACENAMIENTO
     // ==================================================
 
-    if (
-      registroAlmacenamiento
-        ?.id_registro
-    ) {
+    if (registroAlmacenamiento?.id_registro) {
 
-      await eliminarRegistroAlmacenamiento(
-        registroAlmacenamiento
-          .id_registro
-      );
+      const afectados =
+        await eliminarRegistroAlmacenamiento(
+          registroAlmacenamiento.id_registro,
+          connection
+        );
+
+      if (!afectados) {
+        throw crearError(
+          "No fue posible liberar el almacenamiento de la grabación.",
+          500
+        );
+      }
     }
 
     // ==================================================
-    // BORRAR ARCHIVO FÍSICO
+    // OBTENER ALMACENAMIENTO ACTUALIZADO
     // ==================================================
 
-    const rutaRelativa =
-      String(
-        archivo.ruta_video ||
-        ""
-      )
-        .replace(
-          /^\/+/,
-          ""
-        );
+    const almacenamientoActual =
+      await obtenerResumenAlmacenamiento(
+        idOrganizacion,
+        connection
+      );
 
-    const rutaFisica =
-      rutaRelativa
+    // ==================================================
+    // CONFIRMAR TRANSACCIÓN
+    // ==================================================
 
-        ? path.resolve(
-            __dirname,
-            "..",
-            rutaRelativa
-          )
+    await connection.commit();
 
-        : null;
+    confirmado = true;
+
+    transaccionIniciada = false;
+
+    // ==================================================
+    // BORRAR ARCHIVO FÍSICO
+    // SOLO DESPUÉS DE CONFIRMAR LA BASE DE DATOS
+    // ==================================================
 
     const archivoFisicoEliminado =
       await borrarArchivoFisico(
         rutaFisica
       );
 
-    // ==================================================
-    // ALMACENAMIENTO ACTUALIZADO
-    // ==================================================
-
-    let almacenamiento =
-      null;
-
-    const idOrganizacion =
-      Number(
-        registroAlmacenamiento
-          ?.id_organizacion ||
-        acceso.contexto
-          ?.idOrganizacion ||
-        0
-      ) || null;
-
-    if (
-      idOrganizacion
-    ) {
-
-      const usado =
-        await obtenerAlmacenamientoUsado(
-          idOrganizacion
-        );
-
-      const plan =
-        await obtenerPlanAlmacenamiento(
-          idOrganizacion
-        );
-
-      const limiteMb =
-        Number(
-          plan
-            ?.almacenamiento_mb ||
-          0
-        );
-
-      const usadoMb =
-        Number(
-          usado
-            ?.mb_usados ||
-          0
-        );
-
-      almacenamiento = {
-
-        limite_mb:
-          limiteMb,
-
-        usado_mb:
-          usadoMb,
-
-        disponible_mb:
-          Number(
-            Math.max(
-              limiteMb -
-              usadoMb,
-              0
-            ).toFixed(
-              2
-            )
-          )
-      };
+    if (!archivoFisicoEliminado) {
+      console.error(
+        "⚠️ Grabación eliminada de BD, pendiente de limpieza física:",
+        rutaFisica
+      );
     }
 
     // ==================================================
@@ -2804,65 +2151,75 @@ export async function eliminarArchivoEntrevistaRH(
     // ==================================================
 
     return res.json({
+      success: true,
 
-      success:
-        true,
-
-      message:
-        "✅ Grabación RH eliminada correctamente",
+      message: archivoFisicoEliminado
+        ? "✅ Grabación RH eliminada correctamente"
+        : "La grabación fue eliminada del sistema, pero su archivo físico requiere limpieza.",
 
       archivo_fisico_eliminado:
         archivoFisicoEliminado,
 
       espacio_liberado_mb:
-        registroAlmacenamiento
+        convertirMb(
+          registroAlmacenamiento?.tamano_bytes || 0
+        ),
 
-          ? Number(
-              (
-                Number(
-                  registroAlmacenamiento
-                    .tamano_bytes ||
-                  0
-                ) /
-                1024 /
-                1024
-              ).toFixed(
-                2
-              )
-            )
-
-          : 0,
-
-      almacenamiento
+      almacenamiento:
+        respuestaAlmacenamiento(
+          almacenamientoActual
+        )
     });
 
   } catch (err) {
+
+    if (
+      connection &&
+      transaccionIniciada &&
+      !confirmado
+    ) {
+      try {
+
+        await connection.rollback();
+
+      } catch (errorRollback) {
+
+        console.error(
+          "❌ Error al revertir eliminación RH:",
+          errorRollback
+        );
+      }
+    }
 
     console.error(
       "❌ Error al eliminar grabación RH:",
       err
     );
 
-    return res
-      .status(
-        500
-      )
-      .json({
+    const status =
+      Number(err.status) >= 400 &&
+      Number(err.status) <= 599
+        ? Number(err.status)
+        : 500;
 
-        success:
-          false,
+    return res.status(status).json({
+      success: false,
 
-        message:
-          "Error al eliminar la grabación RH",
+      message:
+        status === 500
+          ? "Error al eliminar la grabación RH"
+          : err.message,
 
-        error:
-          process.env
-            .NODE_ENV ===
-          "development"
+      error:
+        process.env.NODE_ENV === "development"
+          ? err.message
+          : undefined
+    });
 
-            ? err.message
+  } finally {
 
-            : undefined
-      });
+    if (connection) {
+      connection.release();
+    }
   }
 }

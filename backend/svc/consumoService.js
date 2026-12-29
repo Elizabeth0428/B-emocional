@@ -2715,7 +2715,9 @@ export async function registrarArchivoAlmacenamiento({
 
   tamanoBytes = 0
 
-}) {
+},
+  connection = pool
+) {
 
   try {
 
@@ -2726,7 +2728,7 @@ export async function registrarArchivoAlmacenamiento({
 
 
     const [resultado] =
-      await pool.query(
+      await connection.query(
         `
           INSERT INTO almacenamiento_archivos
           (
@@ -2912,12 +2914,14 @@ export async function registrarArchivoAlmacenamiento({
 
 export async function eliminarRegistroAlmacenamiento(
   idRegistro
+,
+  connection = pool
 ) {
 
   try {
 
     const [resultado] =
-      await pool.query(
+      await connection.query(
         `
           UPDATE almacenamiento_archivos
 
@@ -2971,12 +2975,14 @@ export async function eliminarRegistroAlmacenamiento(
 
 export async function obtenerAlmacenamientoUsado(
   idOrganizacion
+,
+  connection = pool
 ) {
 
   try {
 
     const [rows] =
-      await pool.query(
+      await connection.query(
         `
           SELECT
 

@@ -126,6 +126,8 @@ import psicologoEstadoRoutes from "./routes/psicologoEstadoRoutes.js";
 
 import {iniciarRevisionSuscripciones} from "./jobs/suscripcionesJob.js";
 
+import {iniciarRevisionAlmacenamiento} from "./jobs/almacenamientoJob.js";
+
 import planesRoutes from "./routes/planes.js";
 
 import backupsRoutes from "./routes/backups.js";
@@ -139,6 +141,12 @@ import checkoutRoutes from "./routes/checkout.js";
 // ============================================================
 
 import consumoRoutes from "./routes/consumo.js";
+
+// ============================================================
+// ALMACENAMIENTO ADICIONAL
+// ============================================================
+
+import almacenamientoRoutes from "./routes/almacenamiento.js";
 
 // ============================================================
 // CAPACITACIÓN Y DESARROLLO
@@ -173,6 +181,7 @@ iniciarRevisionSuscripciones();
 
 iniciarBackupsAutomaticos();
 
+iniciarRevisionAlmacenamiento();
 
 // ==================================================
 // SEGURIDAD
@@ -897,6 +906,19 @@ app.use(
 
 console.log(
   "✅ Rutas de consumo cargadas"
+);
+
+// ==================================================
+// ALMACENAMIENTO ADICIONAL
+// ==================================================
+
+app.use(
+  "/api/almacenamiento",
+  almacenamientoRoutes
+);
+
+console.log(
+  "✅ Rutas de almacenamiento cargadas"
 );
 
 // ==================================================

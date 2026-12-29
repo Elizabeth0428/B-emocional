@@ -6,10 +6,11 @@ import {getCurrentUser,getToken} from "../services/AuthService";
 
 import Avatar from "../components/Avatar.jsx";
 import WorkflowGuide from "../components/WorkflowGuide.jsx";
+import AlmacenamientoAdicional from "../components/AlmacenamientoAdicional.jsx";
 
 const API_URL =
   import.meta.env.VITE_API_URL ||
-  `${import.meta.env.VITE_API_URL || window.location.origin}`;
+  `http://${window.location.hostname}:5000`;
 
 const Dashboard = ({ onNavigate }) => {
   const navigate = useNavigate();
@@ -2516,6 +2517,16 @@ const workflow =
                       ).toFixed(2)} MB disponibles
                     </span>
                   </div>
+                  <AlmacenamientoAdicional
+                    key={user?.id_usuario}
+                    almacenamientoInicial={consumoPlan?.almacenamiento}
+                    onActualizar={almacenamiento => {
+                      setConsumoPlan(actual => actual ? {
+                        ...actual,
+                        almacenamiento
+                      } : actual);
+                    }}
+                  />
                 </div>
 
                 <div
